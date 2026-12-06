@@ -1,0 +1,14 @@
+# Downloaded Xray binary & geo databases
+bin/
+
+# Generated TLS certificates & private keys
+certs/
+*.key
+*.crt
+*.pem
+
+# Live server configuration & client connection URIs (NEVER commit!)
+config.json
+client-link.txt
+.env
+.env.*
