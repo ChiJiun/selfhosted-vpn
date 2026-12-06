@@ -1,4 +1,10 @@
-# Downloaded Xray & sing-box binaries & geo databases
+# Compiled Rust artifacts
+target/
+panel-rs/target/
+dist/
+artifacts/
+
+# Downloaded Xray, sing-box & vpn-panel binaries
 bin/
 
 # Generated TLS certificates & private keys

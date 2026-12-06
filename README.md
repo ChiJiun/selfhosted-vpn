@@ -2,7 +2,7 @@
 
 適用於任何 Ubuntu / Debian Linux 伺服器（ARM64 / AMD64 皆可，如 Oracle Cloud、AWS、GCP、Vultr 等，不限機房地區）的輕量級、抗封鎖、抗高丟包**雙核心私人 VPN 閘道器與網頁管理後台**。
 
-本專案同時整合開源雙引擎 **[XTLS/Xray-core](https://github.com/XTLS/Xray-core)** 與 **[SagerNet/sing-box](https://github.com/SagerNet/sing-box)**，並內建**零第三方依賴的網頁控制面板與動態訂閱伺服器**，無需安裝重型資料庫或暴露不安全的第三方管理面板：
+本專案同時整合開源雙引擎 **[XTLS/Xray-core](https://github.com/XTLS/Xray-core)** 與 **[SagerNet/sing-box](https://github.com/SagerNet/sing-box)**，並內建**零第三方套件依賴的 Rust / Python 雙後端網頁控制面板與動態訂閱伺服器**（Rust 靜態執行檔僅佔 **~3–5 MB** 記憶體，特別適合 512 MB / 1 GB 記憶體的小型 VPS）：
 
 * **雙核心五通道架構（互不搶埠、同時在線）：**
   * **`Xray-core` 引擎（預設 `8443` 埠）：**
@@ -12,9 +12,9 @@
     3. `VLESS + XTLS-Vision + Reality`（`TCP 9443`）：獨立備援 Reality 通道。
     4. `Hysteria 2`（`UDP 9443`）：獨立備援 QUIC 高丟包加速通道。
     5. `AnyTLS`（`TCP 9444`）：新一代動態填充與時序混淆協定，消除「TLS 嵌套 TLS」指紋特徵。
-* **自研輕量級網頁後台與統一訂閱伺服器（`panel/`）：**
-  * 純 Python 3 標準函式庫實作（約佔 ~20 MB 記憶體，零外部套件依賴），內建純前端離線 QR Code 生成器。
-  * 支援一鍵切換並輸出 **通用 Base64**、**Clash Verge / Mihomo YAML** 與 **sing-box / Hiddify JSON** 三種訂閱格式，自動內建自動測速故障切換（`url-test`）與中國大陸 / `*.edu.cn` 直連分流規則。
+* **自研超低記憶體網頁後台與統一訂閱伺服器（`panel-rs/` + `panel/`）：**
+  * **Rust 零依賴主後端（`panel-rs/src/main.rs`）：** 僅使用 Rust 標準函式庫撰寫，編譯時透過 `include_str!` 內嵌前端網頁，輸出單一靜態 `musl` 二進位檔（GitHub Actions 自動交叉編譯 `linux-arm64` 與 `linux-amd64` Release），運行僅佔 ~3–5 MB 記憶體；另有純 Python 3 標準函式庫版（`panel/server.py`）作為無縫後備。
+  * 內建純前端離線 QR Code 生成器，支援一鍵切換並輸出 **通用 Base64**、**Clash Verge / Mihomo YAML** 與 **sing-box / Hiddify JSON** 三種訂閱格式，自動內建自動測速故障切換（`url-test`）與中國大陸 / `*.edu.cn` 直連分流規則。
   * 支援網頁端即時狀態監控（BBR、記憶體、監聽連接埠）、重啟核心服務，以及一鍵輪換雙核心所有密鑰。
 * **Linux 核心網路調校：** 自動開啟 `tcp_congestion_control = bbr`、`default_qdisc = fq` 及 `16MB` UDP 收發緩衝區（`rmem_max` / `wmem_max`）。
 
@@ -24,16 +24,21 @@
 
 ```text
 selfhosted-vpn/
-├── install.sh              # 自動偵測架構下載最新 Xray 與 sing-box、生成隨機密鑰/憑證與設定檔
-├── enable-root-setup.sh    # 系統級初始化腳本（開啟 BBR、放行防火牆、註冊三個 systemd 服務）
-├── rotate-key.sh           # 一鍵換發雙核心全新 UUID / ShortID / Hysteria 2 / AnyTLS 密碼
-├── config.example.json     # Xray-core 雙協定設定檔範本
-├── singbox.example.json    # sing-box 三協定設定檔範本
+├── install.sh                    # 自動偵測架構下載 Xray、sing-box 與預編譯 Rust 面板，生成隨機密鑰與設定檔
+├── enable-root-setup.sh          # 系統級初始化腳本（開啟 BBR、放行防火牆、註冊三個 systemd 服務）
+├── rotate-key.sh                 # 一鍵換發雙核心全新 UUID / ShortID / Hysteria 2 / AnyTLS 密碼
+├── config.example.json           # Xray-core 雙協定設定檔範本
+├── singbox.example.json          # sing-box 三協定設定檔範本
+├── panel-rs/                     # 零依賴純 Rust 控制面板原始碼（編譯為單一靜態 musl 執行檔）
+│   ├── Cargo.toml
+│   ├── build.sh                  # 本機編譯腳本（若伺服器已安裝 cargo 可直接編譯）
+│   └── src/main.rs
 ├── panel/
-│   ├── server.py           # 零依賴 Web 控制面板與多格式動態訂閱後端
-│   └── index.html          # 深色模式儀表板前端（含純 JS 離線 QR Code 生成器）
-├── .gitignore              # 嚴格排除 config.json、singbox.json、certs/、.env.local 與執行檔
-└── README.md               # 部署與使用指南
+│   ├── index.html                # 深色模式儀表板前端（共用 UI，含純 JS 離線 QR Code 生成器）
+│   └── server.py                 # 零依賴 Python 3 後備後端（免編譯開箱即用）
+├── docs/workflows/release.yml # GitHub Actions 自動交叉編譯 linux-arm64 / linux-amd64 執行檔
+├── .gitignore                    # 嚴格排除 config.json、singbox.json、certs/、.env.local 與執行檔
+└── README.md                     # 部署與使用指南
 ```
 
 > **安全性設計：** 執行 `install.sh` 後產生的 `config.json`、`singbox.json`、`certs/`、`client-link.txt` 與 `.env.local` 均已列入 `.gitignore` 並設為 `600` 權限，絕不會被提交至 Git 倉庫；網頁管理後台預設僅監聽本機 `127.0.0.1:8090`，不直接裸露於公網。
@@ -50,6 +55,8 @@ cd selfhosted-vpn
 chmod +x install.sh enable-root-setup.sh rotate-key.sh
 ./install.sh
 ```
+
+`install.sh` 會優先從 GitHub Releases 下載對應架構的預編譯 Rust 執行檔 `bin/vpn-panel`（佔用記憶體 < 5 MB）；若下載失敗則自動改用 `panel/server.py` 運行，無需在伺服器安裝編譯環境。
 
 **進階自訂參數（選用）：** 可透過環境變數自訂連接埠、偽裝域名、節點前綴或面板監聽位址：
 

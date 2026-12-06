@@ -13,6 +13,7 @@ PANEL_PORT="${PANEL_PORT:-8090}"
 REALITY_SNI="${REALITY_SNI:-learn.microsoft.com}"
 HY2_SNI="${HY2_SNI:-www.bing.com}"
 NODE_PREFIX="${NODE_PREFIX:-SelfHosted}"
+PANEL_REPO="${PANEL_REPO:-ChiJiun/selfhosted-vpn}"
 
 GH_HOST="https://github.com"
 GH_API="https://api.github.com"
@@ -22,10 +23,12 @@ case "$ARCH" in
   aarch64|arm64)
     XRAY_ARCH="linux-arm64-v8a"
     SB_ARCH="linux-arm64"
+    PANEL_ARCH="linux-arm64"
     ;;
   x86_64|amd64)
     XRAY_ARCH="linux-64"
     SB_ARCH="linux-amd64"
+    PANEL_ARCH="linux-amd64"
     ;;
   *)
     echo "不支援的 CPU 架構: $ARCH"
@@ -51,12 +54,25 @@ mv "sing-box-${SB_VER}-${SB_ARCH}/sing-box" bin/sing-box
 chmod +x bin/sing-box
 rm -rf sb.tar.gz "sing-box-${SB_VER}-${SB_ARCH}"
 
-echo "=== 3. 生成共用自簽 ECDSA TLS 憑證 ==="
+echo "=== 3. 安裝超低記憶體 Rust 控制面板 (vpn-panel-${PANEL_ARCH}) ==="
+PANEL_URL="${GH_HOST}/${PANEL_REPO}/releases/download/latest/vpn-panel-${PANEL_ARCH}"
+if curl -fsSL "$PANEL_URL" -o bin/vpn-panel 2>/dev/null && [[ -s bin/vpn-panel ]]; then
+    chmod +x bin/vpn-panel
+    echo "已下載預編譯靜態 Rust 執行檔: bin/vpn-panel"
+elif command -v cargo >/dev/null 2>&1 && [[ -f panel-rs/build.sh ]]; then
+    echo "未取得預編譯檔，偵測到本機 cargo，正在本地編譯 Rust 控制面板..."
+    bash panel-rs/build.sh
+else
+    rm -f bin/vpn-panel
+    echo "提示：尚無預編譯 Rust 執行檔且本機未安裝 cargo，將自動使用零依賴 Python 後備後台 (panel/server.py)"
+fi
+
+echo "=== 4. 生成共用自簽 ECDSA TLS 憑證 ==="
 openssl req -x509 -nodes -newkey ec:<(openssl ecparam -name prime256v1) \
   -keyout certs/hy2.key -out certs/hy2.crt -subj "/CN=${HY2_SNI}" -days 3650 2>/dev/null
 chmod 600 certs/hy2.key
 
-echo "=== 4. 生成 Xray-core 雙協定設定 (config.json) ==="
+echo "=== 5. 生成 Xray-core 雙協定設定 (config.json) ==="
 XRAY_UUID=$(./bin/xray uuid)
 XRAY_SID=$(python3 -c "import secrets; print(secrets.token_hex(8))")
 XRAY_HY2_AUTH=$(python3 -c "import secrets; print(secrets.token_urlsafe(24))")
@@ -87,7 +103,7 @@ with open("config.json", "w", encoding="utf-8") as f:
 PY
 chmod 600 config.json
 
-echo "=== 5. 生成 sing-box 三協定設定 (singbox.json) ==="
+echo "=== 6. 生成 sing-box 三協定設定 (singbox.json) ==="
 SB_UUID=$(./bin/sing-box generate uuid)
 SB_SID=$(python3 -c "import secrets; print(secrets.token_hex(8))")
 SB_HY2_AUTH=$(python3 -c "import secrets; print(secrets.token_urlsafe(24))")
@@ -131,7 +147,7 @@ chmod 600 singbox.json
 ./bin/xray run -test -c config.json >/dev/null
 ./bin/sing-box check -c singbox.json >/dev/null
 
-echo "=== 6. 生成管理後台與訂閱憑證 (.env.local) ==="
+echo "=== 7. 生成管理後台與訂閱憑證 (.env.local) ==="
 PUBLIC_IP=$(curl -s --max-time 5 https://api.ipify.org || echo "YOUR_SERVER_IP")
 PANEL_PASS=$(python3 -c "import secrets; print(secrets.token_urlsafe(16))")
 SUB_TOKEN=$(python3 -c "import secrets; print(secrets.token_urlsafe(24))")

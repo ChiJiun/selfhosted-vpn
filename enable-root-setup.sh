@@ -108,6 +108,14 @@ LimitNOFILE=1000000
 WantedBy=multi-user.target
 EOF
 
+if [[ -x "${PROJECT_DIR}/bin/vpn-panel" ]]; then
+    PANEL_EXEC="${PROJECT_DIR}/bin/vpn-panel"
+    echo "使用超低記憶體 Rust 版後台執行檔: ${PANEL_EXEC}"
+else
+    PANEL_EXEC="/usr/bin/python3 ${PROJECT_DIR}/panel/server.py"
+    echo "使用零依賴 Python 版後台: ${PANEL_EXEC}"
+fi
+
 cat <<EOF | sudo tee /etc/systemd/system/vpn-panel.service >/dev/null
 [Unit]
 Description=Self-Hosted VPN Gateway Web Dashboard & Subscription Server
@@ -118,7 +126,8 @@ Type=simple
 User=${RUN_USER}
 Group=${RUN_GROUP}
 WorkingDirectory=${PROJECT_DIR}
-ExecStart=/usr/bin/python3 ${PROJECT_DIR}/panel/server.py
+Environment=VPN_BASE_DIR=${PROJECT_DIR}
+ExecStart=${PANEL_EXEC}
 Restart=on-failure
 
 [Install]
