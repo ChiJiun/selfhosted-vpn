@@ -5,14 +5,23 @@ PROJECT_DIR="$(cd "$(dirname "$0")" && pwd)"
 RUN_USER="$(id -un)"
 RUN_GROUP="$(id -gn)"
 
-if [[ ! -f "${PROJECT_DIR}/config.json" ]]; then
-    echo "找不到 config.json，請先執行 ./install.sh"
+if [[ ! -f "${PROJECT_DIR}/config.json" || ! -f "${PROJECT_DIR}/singbox.json" ]]; then
+    echo "找不到 config.json 或 singbox.json，請先執行 ./install.sh"
     exit 1
 fi
 
-VPN_PORT=$(python3 -c "import json; print(json.load(open('${PROJECT_DIR}/config.json'))['inbounds'][0]['port'])")
+XRAY_PORT=$(python3 -c "import json; print(json.load(open('${PROJECT_DIR}/config.json'))['inbounds'][0]['port'])")
+SB_PORT=$(python3 -c "import json; print(json.load(open('${PROJECT_DIR}/singbox.json'))['inbounds'][0]['listen_port'])")
+ANYTLS_PORT=$(python3 -c "import json; print(json.load(open('${PROJECT_DIR}/singbox.json'))['inbounds'][2]['listen_port'])")
 
-echo "=== 1. 啟用 Linux TCP BBR 擁塞控制與 UDP 緩衝區優化 ==="
+PANEL_BIND="127.0.0.1"
+PANEL_PORT="8090"
+if [[ -f "${PROJECT_DIR}/.env.local" ]]; then
+    # shellcheck disable=SC1091
+    source "${PROJECT_DIR}/.env.local"
+fi
+
+echo "=== 1. 啟用 Linux TCP BBR 擁塞控制與 16MB UDP 緩衝區優化 ==="
 cat <<'EOF' | sudo tee /etc/sysctl.d/99-vpn-bbr.conf >/dev/null
 net.core.default_qdisc = fq
 net.ipv4.tcp_congestion_control = bbr
@@ -22,23 +31,43 @@ net.core.wmem_max = 16777216
 EOF
 sudo sysctl --system | grep -E "tcp_congestion_control|default_qdisc|rmem_max" || true
 
-echo "=== 2. 放行本機防火牆 TCP/UDP ${VPN_PORT} ==="
-if command -v ufw >/dev/null 2>&1 && sudo ufw status | grep -q "Status: active"; then
-    sudo ufw allow "${VPN_PORT}/tcp"
-    sudo ufw allow "${VPN_PORT}/udp"
-else
-    sudo iptables -C INPUT -p tcp --dport "${VPN_PORT}" -j ACCEPT 2>/dev/null || sudo iptables -I INPUT -p tcp --dport "${VPN_PORT}" -j ACCEPT
-    sudo iptables -C INPUT -p udp --dport "${VPN_PORT}" -j ACCEPT 2>/dev/null || sudo iptables -I INPUT -p udp --dport "${VPN_PORT}" -j ACCEPT
-    if command -v netfilter-persistent >/dev/null 2>&1; then
-        sudo netfilter-persistent save
+echo "=== 2. 放行本機防火牆雙核心連接埠 ==="
+allow_port() {
+    local proto="$1"
+    local port="$2"
+    if command -v ufw >/dev/null 2>&1 && sudo ufw status | grep -q "Status: active"; then
+        sudo ufw allow "${port}/${proto}" >/dev/null
+    else
+        sudo iptables -C INPUT -p "${proto}" --dport "${port}" -j ACCEPT 2>/dev/null || \
+            sudo iptables -I INPUT -p "${proto}" --dport "${port}" -j ACCEPT
     fi
+}
+
+allow_port tcp "${XRAY_PORT}"
+allow_port udp "${XRAY_PORT}"
+allow_port tcp "${SB_PORT}"
+allow_port udp "${SB_PORT}"
+allow_port tcp "${ANYTLS_PORT}"
+
+if [[ "${PANEL_BIND}" == "0.0.0.0" ]]; then
+    allow_port tcp "${PANEL_PORT}"
 fi
 
-echo "=== 3. 安裝並啟動 systemd 常駐服務 ==="
+if command -v netfilter-persistent >/dev/null 2>&1; then
+    sudo netfilter-persistent save >/dev/null 2>&1 || true
+fi
+
+echo "=== 3. 設定 Web 後台免密碼重啟核心權限 (sudoers) ==="
+SYSTEMCTL_BIN="$(command -v systemctl)"
+cat <<EOF | sudo tee /etc/sudoers.d/vpn-panel >/dev/null
+${RUN_USER} ALL=(root) NOPASSWD: ${SYSTEMCTL_BIN} restart xray-gateway.service, ${SYSTEMCTL_BIN} restart singbox-gateway.service
+EOF
+sudo chmod 440 /etc/sudoers.d/vpn-panel
+
+echo "=== 4. 註冊並啟動三個 systemd 常駐服務 ==="
 cat <<EOF | sudo tee /etc/systemd/system/xray-gateway.service >/dev/null
 [Unit]
 Description=Xray Dual-Stack VPN Gateway (VLESS-Reality + Hysteria 2)
-Documentation=https://xtls.github.io/
 After=network.target nss-lookup.target
 
 [Service]
@@ -58,7 +87,47 @@ LimitNOFILE=1000000
 WantedBy=multi-user.target
 EOF
 
+cat <<EOF | sudo tee /etc/systemd/system/singbox-gateway.service >/dev/null
+[Unit]
+Description=sing-box Multi-Protocol VPN Gateway (Reality + Hysteria 2 + AnyTLS)
+After=network.target nss-lookup.target
+
+[Service]
+Type=simple
+User=${RUN_USER}
+Group=${RUN_GROUP}
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_BIND_SERVICE
+AmbientCapabilities=CAP_NET_ADMIN CAP_NET_BIND_SERVICE
+NoNewPrivileges=true
+ExecStart=${PROJECT_DIR}/bin/sing-box run -c ${PROJECT_DIR}/singbox.json
+Restart=on-failure
+LimitNPROC=10000
+LimitNOFILE=1000000
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+cat <<EOF | sudo tee /etc/systemd/system/vpn-panel.service >/dev/null
+[Unit]
+Description=Self-Hosted VPN Gateway Web Dashboard & Subscription Server
+After=network.target
+
+[Service]
+Type=simple
+User=${RUN_USER}
+Group=${RUN_GROUP}
+WorkingDirectory=${PROJECT_DIR}
+ExecStart=/usr/bin/python3 ${PROJECT_DIR}/panel/server.py
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
 sudo systemctl daemon-reload
-sudo systemctl enable xray-gateway.service
-sudo systemctl restart xray-gateway.service
-sudo systemctl status xray-gateway.service --no-pager
+sudo systemctl enable xray-gateway.service singbox-gateway.service vpn-panel.service
+sudo systemctl restart xray-gateway.service singbox-gateway.service vpn-panel.service
+
+echo "=== 服務啟動完成狀態檢查 ==="
+systemctl is-active xray-gateway.service singbox-gateway.service vpn-panel.service

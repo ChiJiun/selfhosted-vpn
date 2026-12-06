@@ -1,4 +1,4 @@
-# Downloaded Xray binary & geo databases
+# Downloaded Xray & sing-box binaries & geo databases
 bin/
 
 # Generated TLS certificates & private keys
@@ -7,8 +7,13 @@ certs/
 *.crt
 *.pem
 
-# Live server configuration & client connection URIs (NEVER commit!)
+# Live server configurations & client connection URIs (NEVER commit!)
 config.json
+singbox.json
 client-link.txt
 .env
 .env.*
+
+# Python cache
+__pycache__/
+*.py[cod]

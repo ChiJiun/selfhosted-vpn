@@ -1,27 +1,42 @@
-# Dual-Stack Self-Hosted VPN Gateway (VLESS-Reality + Hysteria 2)
+# Self-Hosted Dual-Core VPN Gateway & Web Dashboard
 
-適用於任何 Ubuntu / Debian Linux 伺服器（ARM64 / AMD64 皆可，如 Oracle Cloud、AWS Lightsail/EC2、GCP、Vultr 等，不限機房地區）的輕量級、抗封鎖與高丟包優化雙協定私人 VPN 閘道器自動化部署腳本。
+適用於任何 Ubuntu / Debian Linux 伺服器（ARM64 / AMD64 皆可，如 Oracle Cloud、AWS、GCP、Vultr 等，不限機房地區）的輕量級、抗封鎖、抗高丟包**雙核心私人 VPN 閘道器與網頁管理後台**。
 
-本專案整合開源核心 [XTLS/Xray-core](https://github.com/XTLS/Xray-core) 的最新雙協定架構，無需依賴外部資料庫或重型網頁管理面板：
-* **日常主力（TCP）：`VLESS + XTLS-Vision + Reality`** — 借用真實網站（預設 `learn.microsoft.com`）的 TLS 1.3 指紋偽裝，無需購買網域與申請憑證，並可穿透封鎖 UDP 的校園網路或企業防火牆。
-* **晚高峰抗丟包備援（UDP/QUIC）：`Hysteria 2`** — 基於 QUIC 與 BBR 擁塞控制演算法（透過 Xray `finalmask.quicParams` 配置），專治跨境海纜在晚高峰時段的高丟包與高延遲問題。
-* **Linux 核心網路優化：** 自動啟用 `tcp_congestion_control = bbr`、`default_qdisc = fq` 及 `16MB` UDP 收發緩衝區（`rmem_max` / `wmem_max`）。
+本專案同時整合開源雙引擎 **[XTLS/Xray-core](https://github.com/XTLS/Xray-core)** 與 **[SagerNet/sing-box](https://github.com/SagerNet/sing-box)**，並內建**零第三方依賴的網頁控制面板與動態訂閱伺服器**，無需安裝重型資料庫或暴露不安全的第三方管理面板：
+
+* **雙核心五通道架構（互不搶埠、同時在線）：**
+  * **`Xray-core` 引擎（預設 `8443` 埠）：**
+    1. `VLESS + XTLS-Vision + Reality`（`TCP 8443`）：偽裝成真實網站（預設 `learn.microsoft.com`）的 TLS 1.3 流量，無需購買網域與憑證，可穿透封鎖 UDP 的校園網與企業防火牆。
+    2. `Hysteria 2`（`UDP 8443`）：基於 QUIC 與 BBR 擁塞控制，專治跨境海纜在晚高峰時段的嚴重丟包。
+  * **`sing-box` 引擎（預設 `9443` / `9444` 埠）：**
+    3. `VLESS + XTLS-Vision + Reality`（`TCP 9443`）：獨立備援 Reality 通道。
+    4. `Hysteria 2`（`UDP 9443`）：獨立備援 QUIC 高丟包加速通道。
+    5. `AnyTLS`（`TCP 9444`）：新一代動態填充與時序混淆協定，消除「TLS 嵌套 TLS」指紋特徵。
+* **自研輕量級網頁後台與統一訂閱伺服器（`panel/`）：**
+  * 純 Python 3 標準函式庫實作（約佔 ~20 MB 記憶體，零外部套件依賴），內建純前端離線 QR Code 生成器。
+  * 支援一鍵切換並輸出 **通用 Base64**、**Clash Verge / Mihomo YAML** 與 **sing-box / Hiddify JSON** 三種訂閱格式，自動內建自動測速故障切換（`url-test`）與中國大陸 / `*.edu.cn` 直連分流規則。
+  * 支援網頁端即時狀態監控（BBR、記憶體、監聽連接埠）、重啟核心服務，以及一鍵輪換雙核心所有密鑰。
+* **Linux 核心網路調校：** 自動開啟 `tcp_congestion_control = bbr`、`default_qdisc = fq` 及 `16MB` UDP 收發緩衝區（`rmem_max` / `wmem_max`）。
 
 ---
 
 ## 專案結構
 
 ```text
-.
-├── install.sh              # 自動偵測架構下載最新 Xray、生成隨機密鑰/自簽憑證與本機設定檔
-├── config.example.json     # 雙協定設定檔範本（不含任何私鑰或個人 IP）
-├── enable-root-setup.sh    # 系統級初始化腳本（開啟 BBR、放行本機防火牆、註冊 systemd 服務）
-├── rotate-key.sh           # 一鍵換發全新 UUID / ShortID / Hysteria 2 密碼並重啟服務
-├── .gitignore              # 嚴格排除 config.json、certs/、client-link.txt 與執行檔
-└── README.md               # 部署與用戶端使用指南
+selfhosted-vpn/
+├── install.sh              # 自動偵測架構下載最新 Xray 與 sing-box、生成隨機密鑰/憑證與設定檔
+├── enable-root-setup.sh    # 系統級初始化腳本（開啟 BBR、放行防火牆、註冊三個 systemd 服務）
+├── rotate-key.sh           # 一鍵換發雙核心全新 UUID / ShortID / Hysteria 2 / AnyTLS 密碼
+├── config.example.json     # Xray-core 雙協定設定檔範本
+├── singbox.example.json    # sing-box 三協定設定檔範本
+├── panel/
+│   ├── server.py           # 零依賴 Web 控制面板與多格式動態訂閱後端
+│   └── index.html          # 深色模式儀表板前端（含純 JS 離線 QR Code 生成器）
+├── .gitignore              # 嚴格排除 config.json、singbox.json、certs/、.env.local 與執行檔
+└── README.md               # 部署與使用指南
 ```
 
-> **安全性設計：** 執行 `install.sh` 後產生的 `config.json`、`certs/`、`client-link.txt` 與 `.env.local` 均已列入 `.gitignore` 並設為 `600` 權限，不會被意外提交至 Git 倉庫。
+> **安全性設計：** 執行 `install.sh` 後產生的 `config.json`、`singbox.json`、`certs/`、`client-link.txt` 與 `.env.local` 均已列入 `.gitignore` 並設為 `600` 權限，絕不會被提交至 Git 倉庫；網頁管理後台預設僅監聽本機 `127.0.0.1:8090`，不直接裸露於公網。
 
 ---
 
@@ -30,55 +45,63 @@
 ### 步驟 1：複製專案並執行初始化安裝
 
 ```bash
-git clone <你的倉庫網址>
-cd <專案資料夾名稱>
+git clone https://github.com/ChiJiun/selfhosted-vpn.git
+cd selfhosted-vpn
 chmod +x install.sh enable-root-setup.sh rotate-key.sh
 ./install.sh
 ```
 
-**進階自訂參數（選用）：** 若你的 `443` 埠未被其他網頁服務佔用，或想自訂節點名稱與偽裝域名，可在執行 `install.sh` 時直接透過環境變數指定：
+**進階自訂參數（選用）：** 可透過環境變數自訂連接埠、偽裝域名、節點前綴或面板監聽位址：
 
 ```bash
-VPN_PORT=443 REALITY_SNI=learn.microsoft.com NODE_PREFIX=My-VPS ./install.sh
+VPN_PORT=8443 SB_PORT=9443 ANYTLS_PORT=9444 NODE_PREFIX=My-VPS ./install.sh
 ```
 
-`install.sh` 會自動完成以下工作：
-1. 偵測系統架構（`arm64` 或 `amd64`）並從官方 GitHub Release 下載最新版 `Xray-core`。
-2. 自動產生專屬 `UUID`、`X25519` 金鑰對、`ShortID`、`Hysteria 2` 驗證密碼與自簽 ECDSA TLS 憑證。
-3. 自動偵測伺服器公網 IP，生成本機 `config.json` 與可直接匯入用戶端的 `client-link.txt`。
-
-### 步驟 2：套用核心加速並註冊開機自啟服務
+### 步驟 2：套用核心網路優化並啟動常駐服務
 
 ```bash
 ./enable-root-setup.sh
 ```
 
-此腳本需要 `sudo` 權限，會自動寫入 `/etc/sysctl.d/99-vpn-bbr.conf` 開啟 TCP BBR、放行本機 `ufw` / `iptables` 的 `TCP` 與 `UDP` 連接埠，並註冊 `xray-gateway.service` 常駐服務。
+此腳本需要 `sudo` 權限，會自動完成：
+1. 寫入 `/etc/sysctl.d/99-vpn-bbr.conf` 啟用 TCP BBR 與 16MB UDP 緩衝區。
+2. 放行本機防火牆（`ufw` / `iptables`）對應連接埠。
+3. 註冊並啟動 `xray-gateway.service`、`singbox-gateway.service` 與 `vpn-panel.service` 開機自啟。
 
-### 步驟 3：在雲端服務商後台放行防火牆規則
+### 步驟 3：在雲端服務商控制台放行防火牆規則
 
-請前往你的 VPS 控制台（例如 Oracle Cloud Security Lists、AWS Security Groups 或 GCP VPC 防火牆），開放對應連接埠（預設 `8443`）的傳入流量：
+請前往你的 VPS 控制台（例如 Oracle Cloud Security Lists、AWS Security Groups 或 GCP VPC 防火牆），開放以下傳入流量規則：
 
-| 來源 CIDR | IP 協定 | 目的地連接埠 | 用途 |
+| 來源 CIDR | IP 協定 | 目的地連接埠 | 對應核心與協定 |
 | :--- | :--- | :--- | :--- |
-| `0.0.0.0/0` | `TCP` | `8443`（或自訂埠） | VLESS + Reality 主力通道 |
-| `0.0.0.0/0` | `UDP` | `8443`（或自訂埠） | Hysteria 2 晚高峰防丟包備援 |
+| `0.0.0.0/0` | `TCP` | `8443`（預設） | `Xray-core` — VLESS + Reality |
+| `0.0.0.0/0` | `UDP` | `8443`（預設） | `Xray-core` — Hysteria 2 |
+| `0.0.0.0/0` | `TCP` | `9443`（預設） | `sing-box` — VLESS + Reality |
+| `0.0.0.0/0` | `UDP` | `9443`（預設） | `sing-box` — Hysteria 2 |
+| `0.0.0.0/0` | `TCP` | `9444`（預設） | `sing-box` — AnyTLS |
 
 ---
 
-## 用戶端設定與日常維運
+## 存取網頁管理後台與用戶端設定
 
-### 1. 推薦開源 / 主流用戶端
-所有主流代理軟體皆支援標準 `vless://` 與 `hysteria2://` 連結格式，複製 `client-link.txt` 內容即可直接匯入：
+### 1. 安全存取網頁控制面板
+基於資安考量，管理後台預設僅綁定在伺服器本機 `127.0.0.1:8090`。推薦透過 SSH 埠轉發在本機瀏覽器安全開啟：
+
+```bash
+ssh -N -L 8090:127.0.0.1:8090 <使用者>@<伺服器IP>
+```
+
+接著在瀏覽器開啟 `127.0.0.1:8090`，輸入 `.env.local` 中的 `PANEL_PASS` 即可登入，直接掃描 QR Code 匯入所有節點或一鍵輪換密鑰。
+
+*(若希望讓手機直接透過網路更新訂閱連結，可透過 Caddy / Nginx 反向代理 `/sub/` 路徑，或在 `.env.local` 設定 `PANEL_BIND=0.0.0.0` 並放行 `8090` 埠。)*
+
+### 2. 推薦開源 / 主流用戶端
 * **Windows / macOS：** [Clash Verge Rev](https://github.com/clash-verge-rev/clash-verge-rev) 或 [v2rayN](https://github.com/2dust/v2rayN)
 * **Android：** [v2rayNG](https://github.com/2dust/v2rayNG) 或 [Hiddify](https://github.com/hiddify/hiddify-app)
 * **iOS：** Shadowrocket 或 [Hiddify](https://github.com/hiddify/hiddify-app)
 
-### 2. 分流建議
-匯入節點後，建議在用戶端開啟 **「繞過區域網路與中國大陸（Bypass LAN & Mainland）」** 路由規則，確保本地內網、通訊軟體與本地服務直連不繞路，僅跨國流量經過 VPN 閘道器。
-
-### 3. 一鍵輪換密鑰（收回分享權限）
-若曾將測試連結暫時分享給他人，測試完畢後執行以下指令即可立即作廢舊密鑰並產生全新專屬連結：
+### 3. 一鍵輪換所有密鑰
+執行以下指令（或直接在網頁後台點擊「一鍵輪換所有節點密鑰」），即可立即作廢舊連結並產生全新金鑰：
 
 ```bash
 ./rotate-key.sh
@@ -88,4 +111,4 @@ VPN_PORT=443 REALITY_SNI=learn.microsoft.com NODE_PREFIX=My-VPS ./install.sh
 
 ## 致謝
 
-* 代理核心與傳輸協定由 [XTLS/Xray-core](https://github.com/XTLS/Xray-core) 提供。
+* 核心代理與傳輸協定由 [XTLS/Xray-core](https://github.com/XTLS/Xray-core) 與 [SagerNet/sing-box](https://github.com/SagerNet/sing-box) 提供。

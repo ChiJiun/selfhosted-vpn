@@ -1,0 +1,100 @@
+{
+  "log": {
+    "level": "warn",
+    "timestamp": true
+  },
+  "inbounds": [
+    {
+      "type": "vless",
+      "tag": "sb-vless-reality-in",
+      "listen": "::",
+      "listen_port": 9443,
+      "users": [
+        {
+          "uuid": "YOUR_SB_UUID",
+          "flow": "xtls-rprx-vision"
+        }
+      ],
+      "tls": {
+        "enabled": true,
+        "server_name": "learn.microsoft.com",
+        "reality": {
+          "enabled": true,
+          "handshake": {
+            "server": "learn.microsoft.com",
+            "server_port": 443
+          },
+          "private_key": "YOUR_SB_REALITY_PRIVATE_KEY",
+          "short_id": [
+            "YOUR_SB_SHORT_ID"
+          ]
+        }
+      }
+    },
+    {
+      "type": "hysteria2",
+      "tag": "sb-hysteria2-in",
+      "listen": "::",
+      "listen_port": 9443,
+      "up_mbps": 300,
+      "down_mbps": 800,
+      "users": [
+        {
+          "password": "YOUR_SB_HYSTERIA2_PASSWORD"
+        }
+      ],
+      "tls": {
+        "enabled": true,
+        "server_name": "www.bing.com",
+        "alpn": [
+          "h3"
+        ],
+        "certificate_path": "/path/to/certs/hy2.crt",
+        "key_path": "/path/to/certs/hy2.key"
+      }
+    },
+    {
+      "type": "anytls",
+      "tag": "sb-anytls-in",
+      "listen": "::",
+      "listen_port": 9444,
+      "users": [
+        {
+          "name": "default",
+          "password": "YOUR_SB_ANYTLS_PASSWORD"
+        }
+      ],
+      "padding_scheme": [
+        "stop=8",
+        "0=30-30",
+        "1=100-400",
+        "2=400-500,c,500-1000,c,500-1000,c,500-1000,c,500-1000",
+        "3=9-9,500-1000",
+        "4=500-1000",
+        "5=500-1000",
+        "6=500-1000",
+        "7=500-1000"
+      ],
+      "tls": {
+        "enabled": true,
+        "server_name": "www.bing.com",
+        "certificate_path": "/path/to/certs/hy2.crt",
+        "key_path": "/path/to/certs/hy2.key"
+      }
+    }
+  ],
+  "outbounds": [
+    {
+      "type": "direct",
+      "tag": "direct"
+    }
+  ],
+  "route": {
+    "rules": [
+      {
+        "ip_is_private": true,
+        "action": "reject"
+      }
+    ]
+  }
+}

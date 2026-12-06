@@ -1,0 +1,718 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Self-Hosted VPN Gateway 控制面板</title>
+  <style>
+    :root {
+      --bg: #0b0f19;
+      --card: #131a2a;
+      --card-border: #1f2a44;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --accent-hover: #0ea5e9;
+      --green: #10b981;
+      --amber: #f59e0b;
+      --red: #ef4444;
+      --code-bg: #080c14;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans TC", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+      min-height: 100vh;
+    }
+    .container {
+      max-width: 1080px;
+      margin: 0 auto;
+      padding: 24px 16px 64px;
+    }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 24px;
+      padding-bottom: 16px;
+      border-bottom: 1px solid var(--card-border);
+    }
+    h1 { font-size: 1.35rem; font-weight: 700; display: flex; align-items: center; gap: 10px; }
+    .badge {
+      font-size: 0.72rem;
+      padding: 3px 8px;
+      border-radius: 999px;
+      font-weight: 600;
+      letter-spacing: 0.02em;
+    }
+    .badge-ok { background: rgba(16,185,129,0.15); color: var(--green); border: 1px solid rgba(16,185,129,0.35); }
+    .badge-warn { background: rgba(245,158,11,0.15); color: var(--amber); border: 1px solid rgba(245,158,11,0.35); }
+    .badge-err { background: rgba(239,68,68,0.15); color: var(--red); border: 1px solid rgba(239,68,68,0.35); }
+    .badge-info { background: rgba(56,189,248,0.15); color: var(--accent); border: 1px solid rgba(56,189,248,0.35); }
+
+    .grid-metrics {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 14px;
+      margin-bottom: 20px;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--card-border);
+      border-radius: 12px;
+      padding: 18px;
+    }
+    .metric-label { font-size: 0.78rem; color: var(--muted); margin-bottom: 4px; }
+    .metric-val { font-size: 1.15rem; font-weight: 700; word-break: break-all; }
+    .metric-sub { font-size: 0.76rem; color: var(--muted); margin-top: 4px; }
+
+    .grid-main {
+      display: grid;
+      grid-template-columns: 1.35fr 1fr;
+      gap: 18px;
+      margin-bottom: 22px;
+    }
+    @media (max-width: 820px) {
+      .grid-main { grid-template-columns: 1fr; }
+    }
+
+    h2 { font-size: 1.05rem; margin-bottom: 12px; color: #f8fafc; }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: 8px 14px;
+      border-radius: 8px;
+      border: 1px solid var(--card-border);
+      background: #1e293b;
+      color: var(--text);
+      font-size: 0.84rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .btn:hover { border-color: var(--accent); color: #fff; }
+    .btn-primary { background: var(--accent); color: #082f49; border-color: var(--accent); }
+    .btn-primary:hover { background: var(--accent-hover); color: #082f49; }
+    .btn-danger { background: rgba(239,68,68,0.16); color: #fca5a5; border-color: rgba(239,68,68,0.4); }
+    .btn-danger:hover { background: rgba(239,68,68,0.28); color: #fff; }
+    .btn-sm { padding: 5px 10px; font-size: 0.78rem; }
+
+    .sub-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+    .tab-btn {
+      padding: 6px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--card-border);
+      background: var(--code-bg);
+      color: var(--muted);
+      font-size: 0.8rem;
+      cursor: pointer;
+    }
+    .tab-btn.active {
+      background: rgba(56,189,248,0.18);
+      color: var(--accent);
+      border-color: var(--accent);
+      font-weight: 600;
+    }
+
+    .uri-box {
+      background: var(--code-bg);
+      border: 1px solid var(--card-border);
+      border-radius: 8px;
+      padding: 10px 12px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.78rem;
+      color: #cbd5e1;
+      word-break: break-all;
+      margin-bottom: 10px;
+      max-height: 88px;
+      overflow-y: auto;
+    }
+
+    .qr-panel {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+    }
+    #qr-wrap {
+      background: #ffffff;
+      padding: 12px;
+      border-radius: 12px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      margin: 8px 0 10px;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.35);
+    }
+    #qr-title { font-size: 0.85rem; font-weight: 600; color: var(--accent); }
+    #qr-hint { font-size: 0.76rem; color: var(--muted); margin-top: 4px; }
+
+    .node-list { display: grid; gap: 12px; }
+    .node-item {
+      background: var(--card);
+      border: 1px solid var(--card-border);
+      border-radius: 12px;
+      padding: 14px 16px;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+    }
+    .node-info { flex: 1; min-width: 240px; }
+    .node-title { font-weight: 700; font-size: 0.95rem; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .node-meta { font-size: 0.78rem; color: var(--muted); margin-top: 4px; }
+    .node-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+
+    .login-wrap {
+      max-width: 400px;
+      margin: 12vh auto;
+      background: var(--card);
+      border: 1px solid var(--card-border);
+      border-radius: 14px;
+      padding: 28px;
+    }
+    input[type="password"] {
+      width: 100%;
+      padding: 10px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--card-border);
+      background: var(--code-bg);
+      color: var(--text);
+      font-size: 0.92rem;
+      margin: 12px 0 14px;
+    }
+    .toast {
+      position: fixed;
+      bottom: 22px;
+      right: 22px;
+      background: #1e293b;
+      border: 1px solid var(--accent);
+      color: #f8fafc;
+      padding: 10px 16px;
+      border-radius: 10px;
+      font-size: 0.84rem;
+      box-shadow: 0 10px 25px rgba(0,0,0,0.45);
+      opacity: 0;
+      transform: translateY(10px);
+      transition: all 0.2s ease;
+      pointer-events: none;
+      z-index: 999;
+    }
+    .toast.show { opacity: 1; transform: translateY(0); }
+    .hidden { display: none !important; }
+    .row-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 12px; }
+    label.chk { display: inline-flex; align-items: center; gap: 6px; font-size: 0.8rem; color: var(--muted); cursor: pointer; }
+  </style>
+</head>
+<body>
+  <div id="login-view" class="login-wrap hidden">
+    <h1 style="margin-bottom: 6px;">VPN Gateway 管理後台</h1>
+    <p style="font-size: 0.84rem; color: var(--muted);">請輸入管理密碼（儲存於伺服器 <code>.env.local</code> 的 <code>PANEL_PASS</code>）</p>
+    <form id="login-form">
+      <input type="password" id="login-pass" placeholder="輸入管理員密碼..." required autocomplete="current-password" />
+      <button type="submit" class="btn btn-primary" style="width: 100%;">登入控制面板</button>
+    </form>
+    <p id="login-err" style="color: var(--red); font-size: 0.8rem; margin-top: 10px;"></p>
+  </div>
+
+  <div id="app-view" class="container hidden">
+    <header>
+      <div>
+        <h1>
+          Dual-Core VPN Gateway
+          <span id="badge-bbr" class="badge badge-info">BBR</span>
+        </h1>
+        <div class="metric-sub" id="sub-host">載入伺服器資訊中...</div>
+      </div>
+      <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+        <button class="btn btn-sm" onclick="loadStatus()">重新整理</button>
+        <button class="btn btn-sm" onclick="logout()">登出</button>
+      </div>
+    </header>
+
+    <section class="grid-metrics">
+      <div class="card">
+        <div class="metric-label">Xray-core 引擎 (8443)</div>
+        <div class="metric-val" id="xray-status">-</div>
+        <div class="metric-sub" id="xray-ver">-</div>
+        <div style="margin-top: 8px;">
+          <button class="btn btn-sm" onclick="restartSvc('xray-gateway')">重啟 Xray</button>
+        </div>
+      </div>
+      <div class="card">
+        <div class="metric-label">sing-box 引擎 (9443 / 9444)</div>
+        <div class="metric-val" id="sb-status">-</div>
+        <div class="metric-sub" id="sb-ver">-</div>
+        <div style="margin-top: 8px;">
+          <button class="btn btn-sm" onclick="restartSvc('singbox-gateway')">重啟 sing-box</button>
+        </div>
+      </div>
+      <div class="card">
+        <div class="metric-label">系統記憶體 & 運行時間</div>
+        <div class="metric-val" id="sys-mem">-</div>
+        <div class="metric-sub" id="sys-uptime">-</div>
+      </div>
+      <div class="card">
+        <div class="metric-label">本機監聽連接埠</div>
+        <div class="metric-val" style="font-size: 0.92rem;" id="sys-ports">-</div>
+        <div class="metric-sub" id="sys-rmem">-</div>
+      </div>
+    </section>
+
+    <section class="grid-main">
+      <div class="card">
+        <h2>統一訂閱連結（自動分流 + 故障切換）</h2>
+        <p style="font-size: 0.82rem; color: var(--muted); margin-bottom: 12px;">
+          一條連結同時匯入所有 Xray 與 sing-box 節點，內建中國大陸與 <code>*.edu.cn</code> 校園網直連規則。
+        </p>
+        <div class="sub-tabs">
+          <button class="tab-btn active" data-fmt="base64" onclick="selectSubFormat('base64', this)">通用 Base64 (v2rayNG / Shadowrocket)</button>
+          <button class="tab-btn" data-fmt="clash" onclick="selectSubFormat('clash', this)">Clash Verge / Mihomo</button>
+          <button class="tab-btn" data-fmt="singbox" onclick="selectSubFormat('singbox', this)">sing-box / Hiddify JSON</button>
+        </div>
+        <div class="uri-box" id="sub-url-box">-</div>
+        <div class="row-actions">
+          <button class="btn btn-primary btn-sm" onclick="copyText(currentSubUrl, '已複製訂閱網址')">複製訂閱連結</button>
+          <button class="btn btn-sm" onclick="showQr(currentSubUrl, '統一訂閱連結 (' + currentFmt.toUpperCase() + ')')">顯示此訂閱 QR Code</button>
+        </div>
+
+        <hr style="border: 0; border-top: 1px solid var(--card-border); margin: 18px 0;" />
+
+        <h2>密鑰安全維運（一鍵輪換）</h2>
+        <p style="font-size: 0.8rem; color: var(--muted);">
+          若曾將測試連結分享給他人，點擊下方按鈕可立即作廢舊密碼並重新產生所有節點金鑰。
+        </p>
+        <div class="row-actions">
+          <button class="btn btn-danger btn-sm" id="btn-rotate" onclick="rotateKeys()">一鍵輪換所有節點密鑰</button>
+          <label class="chk">
+            <input type="checkbox" id="chk-reset-sub" />
+            同時作廢並重置訂閱 Token
+          </label>
+        </div>
+      </div>
+
+      <div class="card qr-panel">
+        <div id="qr-title">掃描 QR Code 匯入用戶端</div>
+        <div id="qr-wrap"><canvas id="qr-canvas" width="210" height="210"></canvas></div>
+        <div id="qr-hint">支援 Shadowrocket / v2rayNG / Hiddify 直接掃描</div>
+      </div>
+    </section>
+
+    <section>
+      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; flex-wrap: wrap; gap: 8px;">
+        <h2 style="margin-bottom: 0;">所有可用協定節點（雙核心共 5 通道）</h2>
+        <button class="btn btn-sm" onclick="copyAllNodes()">一鍵複製全部節點連結</button>
+      </div>
+      <div class="node-list" id="node-list"></div>
+    </section>
+  </div>
+
+  <div id="toast" class="toast"></div>
+
+  <script>
+    // Minimal standalone ISO/IEC 18004 Byte-mode QR Code renderer (zero external CDN)
+    const MiniQR = (() => {
+      const EXP = new Uint8Array(512), LOG = new Uint8Array(256);
+      let x = 1;
+      for (let i = 0; i < 255; i++) {
+        EXP[i] = x; LOG[x] = i;
+        x <<= 1; if (x & 0x100) x ^= 0x11d;
+      }
+      for (let i = 255; i < 512; i++) EXP[i] = EXP[i - 255];
+
+      const gfMul = (a, b) => (a === 0 || b === 0) ? 0 : EXP[LOG[a] + LOG[b]];
+      function rsGenPoly(deg) {
+        let p = [1];
+        for (let i = 0; i < deg; i++) {
+          const next = new Array(p.length + 1).fill(0);
+          for (let j = 0; j < p.length; j++) {
+            next[j] ^= p[j];
+            next[j + 1] ^= gfMul(p[j], EXP[i]);
+          }
+          p = next;
+        }
+        return p;
+      }
+      function rsEncode(data, ecLen) {
+        const gen = rsGenPoly(ecLen);
+        const res = new Uint8Array(data.length + ecLen);
+        res.set(data);
+        for (let i = 0; i < data.length; i++) {
+          const coef = res[i];
+          if (coef !== 0) {
+            for (let j = 0; j < gen.length; j++) res[i + j] ^= gfMul(gen[j], coef);
+          }
+        }
+        return res.slice(data.length);
+      }
+
+      // Version 1..16 EC Level L capacities & block specs: [totalCodewords, ecPerBlock, numBlocks1, dataPerBlock1, numBlocks2, dataPerBlock2]
+      const VERSIONS = [
+        null,
+        [26, 7, 1, 19, 0, 0],
+        [44, 10, 1, 34, 0, 0],
+        [70, 15, 1, 55, 0, 0],
+        [100, 20, 1, 80, 0, 0],
+        [134, 26, 1, 108, 0, 0],
+        [172, 18, 2, 68, 0, 0],
+        [196, 20, 2, 78, 0, 0],
+        [242, 24, 2, 97, 0, 0],
+        [292, 30, 2, 116, 0, 0],
+        [346, 18, 2, 68, 2, 69],
+        [404, 20, 4, 81, 0, 0],
+        [466, 24, 2, 92, 2, 93],
+        [532, 26, 4, 107, 0, 0],
+        [581, 30, 3, 115, 1, 116],
+        [655, 22, 5, 87, 1, 88],
+        [733, 24, 5, 98, 1, 99],
+      ];
+      const ALIGN = [
+        [], [], [6, 18], [6, 22], [6, 26], [6, 30], [6, 34],
+        [6, 22, 38], [6, 24, 42], [6, 26, 46], [6, 28, 50], [6, 30, 54],
+        [6, 32, 58], [6, 34, 62], [6, 26, 46, 66], [6, 26, 48, 70], [6, 26, 50, 74]
+      ];
+
+      function makeMatrix(text) {
+        const bytes = new TextEncoder().encode(text);
+        let ver = 1;
+        for (; ver < VERSIONS.length; ver++) {
+          const v = VERSIONS[ver];
+          const dataCap = v[2] * v[3] + v[4] * v[5];
+          const headerBytes = ver >= 10 ? 3 : 2;
+          if (bytes.length + headerBytes <= dataCap) break;
+        }
+        if (ver >= VERSIONS.length) throw new Error("Text too long for QR");
+        const v = VERSIONS[ver];
+        const totalData = v[2] * v[3] + v[4] * v[5];
+
+        const bits = [];
+        const pushBits = (val, len) => { for (let i = len - 1; i >= 0; i--) bits.push((val >>> i) & 1); };
+        pushBits(0b0100, 4); // Byte mode
+        pushBits(bytes.length, ver >= 10 ? 16 : 8);
+        for (const b of bytes) pushBits(b, 8);
+        pushBits(0, Math.min(4, totalData * 8 - bits.length));
+        while (bits.length % 8 !== 0) bits.push(0);
+        const dataBytes = [];
+        for (let i = 0; i < bits.length; i += 8) {
+          let b = 0;
+          for (let j = 0; j < 8; j++) b = (b << 1) | bits[i + j];
+          dataBytes.push(b);
+        }
+        const pads = [0xec, 0x11];
+        for (let i = 0; dataBytes.length < totalData; i++) dataBytes.push(pads[i & 1]);
+
+        const blocks = [], ecBlocks = [];
+        let offset = 0;
+        for (let g = 0; g < 2; g++) {
+          const count = v[2 + g * 2], dLen = v[3 + g * 2];
+          for (let b = 0; b < count; b++) {
+            const slice = dataBytes.slice(offset, offset + dLen);
+            offset += dLen;
+            blocks.push(slice);
+            ecBlocks.push(rsEncode(slice, v[1]));
+          }
+        }
+        const codewords = [];
+        const maxD = Math.max(v[3], v[5]);
+        for (let i = 0; i < maxD; i++) for (const b of blocks) if (i < b.length) codewords.push(b[i]);
+        for (let i = 0; i < v[1]; i++) for (const e of ecBlocks) codewords.push(e[i]);
+
+        const size = ver * 4 + 17;
+        const mod = Array.from({ length: size }, () => new Int8Array(size)); // 0=empty, 1=light, 2=dark, +4=reserved
+        const setFunc = (r, c, dark) => {
+          if (r >= 0 && r < size && c >= 0 && c < size) mod[r][c] = (dark ? 2 : 1) | 4;
+        };
+        const drawFinder = (r0, c0) => {
+          for (let r = -1; r <= 7; r++) for (let c = -1; c <= 7; c++) {
+            const dark = r >= 0 && r <= 6 && c >= 0 && c <= 6 &&
+              (r === 0 || r === 6 || c === 0 || c === 6 || (r >= 2 && r <= 4 && c >= 2 && c <= 4));
+            setFunc(r0 + r, c0 + c, dark);
+          }
+        };
+        drawFinder(0, 0); drawFinder(0, size - 7); drawFinder(size - 7, 0);
+        for (let i = 8; i < size - 8; i++) { setFunc(6, i, i % 2 === 0); setFunc(i, 6, i % 2 === 0); }
+        const ap = ALIGN[ver];
+        for (const r of ap) for (const c of ap) {
+          if (mod[r][c] & 4) continue;
+          for (let dr = -2; dr <= 2; dr++) for (let dc = -2; dc <= 2; dc++) {
+            setFunc(r + dr, c + dc, Math.abs(dr) === 2 || Math.abs(dc) === 2 || (dr === 0 && dc === 0));
+          }
+        }
+        for (let i = 0; i < 9; i++) {
+          if (!(mod[8][i] & 4)) setFunc(8, i, false);
+          if (!(mod[i][8] & 4)) setFunc(i, 8, false);
+          if (i < 8) { setFunc(8, size - 1 - i, false); setFunc(size - 1 - i, 8, false); }
+        }
+        setFunc(size - 8, 8, true);
+        if (ver >= 7) {
+          let rem = ver;
+          for (let i = 0; i < 12; i++) rem = (rem << 1) ^ ((rem >>> 11) * 0x1f25);
+          const vbits = (ver << 12) | rem;
+          for (let i = 0; i < 18; i++) {
+            const bit = ((vbits >>> i) & 1) === 1;
+            setFunc(Math.floor(i / 3), size - 11 + (i % 3), bit);
+            setFunc(size - 11 + (i % 3), Math.floor(i / 3), bit);
+          }
+        }
+
+        // Place data bits with mask 0 ((r + c) % 2 === 0)
+        let bitIdx = 0;
+        const totalBits = codewords.length * 8;
+        let up = true;
+        for (let col = size - 1; col > 0; col -= 2) {
+          if (col === 6) col--;
+          for (let i = 0; i < size; i++) {
+            const r = up ? size - 1 - i : i;
+            for (let dc = 0; dc < 2; dc++) {
+              const c = col - dc;
+              if (mod[r][c] & 4) continue;
+              let bit = false;
+              if (bitIdx < totalBits) {
+                bit = ((codewords[bitIdx >>> 3] >>> (7 - (bitIdx & 7))) & 1) === 1;
+                bitIdx++;
+              }
+              if ((r + c) % 2 === 0) bit = !bit;
+              mod[r][c] = bit ? 2 : 1;
+            }
+          }
+          up = !up;
+        }
+
+        // Format info for EC Level L (01) + Mask 0 (000) => 0x77c4
+        const fmt = 0x77c4;
+        const fcoords1 = [[8,0],[8,1],[8,2],[8,3],[8,4],[8,5],[8,7],[8,8],[7,8],[5,8],[4,8],[3,8],[2,8],[1,8],[0,8]];
+        const fcoords2 = [[size-1,8],[size-2,8],[size-3,8],[size-4,8],[size-5,8],[size-6,8],[size-7,8],[8,size-8],[8,size-7],[8,size-6],[8,size-5],[8,size-4],[8,size-3],[8,size-2],[8,size-1]];
+        for (let i = 0; i < 15; i++) {
+          const b = ((fmt >>> i) & 1) === 1;
+          mod[fcoords1[i][0]][fcoords1[i][1]] = b ? 2 : 1;
+          mod[fcoords2[i][0]][fcoords2[i][1]] = b ? 2 : 1;
+        }
+        return mod;
+      }
+
+      return {
+        render(canvas, text, pxSize = 210) {
+          const mat = makeMatrix(text);
+          const n = mat.length;
+          const quiet = 2;
+          const scale = Math.max(2, Math.floor(pxSize / (n + quiet * 2)));
+          const dim = (n + quiet * 2) * scale;
+          canvas.width = dim;
+          canvas.height = dim;
+          const ctx = canvas.getContext("2d");
+          ctx.fillStyle = "#ffffff";
+          ctx.fillRect(0, 0, dim, dim);
+          ctx.fillStyle = "#0b0f19";
+          for (let r = 0; r < n; r++) {
+            for (let c = 0; c < n; c++) {
+              if ((mat[r][c] & 3) === 2) {
+                ctx.fillRect((c + quiet) * scale, (r + quiet) * scale, scale, scale);
+              }
+            }
+          }
+        }
+      };
+    })();
+
+    let state = null;
+    let currentFmt = "base64";
+    let currentSubUrl = "";
+
+    function toast(msg) {
+      const el = document.getElementById("toast");
+      el.textContent = msg;
+      el.classList.add("show");
+      setTimeout(() => el.classList.remove("show"), 2600);
+    }
+
+    async function copyText(text, label = "已複製到剪貼簿") {
+      try {
+        await navigator.clipboard.writeText(text);
+        toast(label);
+      } catch {
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        document.body.removeChild(ta);
+        toast(label);
+      }
+    }
+
+    function showQr(text, title) {
+      document.getElementById("qr-title").textContent = title;
+      try {
+        MiniQR.render(document.getElementById("qr-canvas"), text, 210);
+      } catch (e) {
+        document.getElementById("qr-title").textContent = "QR 內容過長，請直接複製連結";
+      }
+    }
+
+    function selectSubFormat(fmt, btnEl) {
+      currentFmt = fmt;
+      document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
+      if (btnEl) btnEl.classList.add("active");
+      if (!state) return;
+      const origin = window.location.origin;
+      const base = `${origin}/sub/${state.sub_token}`;
+      currentSubUrl = fmt === "base64" ? base : `${base}?format=${fmt}`;
+      document.getElementById("sub-url-box").textContent = currentSubUrl;
+      showQr(currentSubUrl, `統一訂閱連結 (${fmt.toUpperCase()})`);
+    }
+
+    function renderStatusBadge(el, status) {
+      if (status === "active") {
+        el.innerHTML = `<span class="badge badge-ok">運行中 (active)</span>`;
+      } else {
+        el.innerHTML = `<span class="badge badge-warn">${status}</span>`;
+      }
+    }
+
+    async function loadStatus() {
+      const res = await fetch("/api/status");
+      if (res.status === 401) {
+        document.getElementById("login-view").classList.remove("hidden");
+        document.getElementById("app-view").classList.add("hidden");
+        return;
+      }
+      const data = await res.json();
+      if (!data.ok) return;
+      state = data;
+
+      document.getElementById("login-view").classList.add("hidden");
+      document.getElementById("app-view").classList.remove("hidden");
+
+      const sys = data.system || {};
+      document.getElementById("sub-host").textContent =
+        `主機：${sys.hostname} ｜ 公網 IP：${data.public_ip} ｜ 前綴：${data.node_prefix}`;
+
+      const bbrEl = document.getElementById("badge-bbr");
+      bbrEl.textContent = `TCP: ${(sys.tcp_cc || "unknown").toUpperCase()}`;
+      bbrEl.className = sys.tcp_cc === "bbr" ? "badge badge-ok" : "badge badge-warn";
+
+      renderStatusBadge(document.getElementById("xray-status"), data.services.xray.status);
+      document.getElementById("xray-ver").textContent = data.services.xray.version;
+
+      renderStatusBadge(document.getElementById("sb-status"), data.services.singbox.status);
+      document.getElementById("sb-ver").textContent = data.services.singbox.version;
+
+      document.getElementById("sys-mem").textContent = `${sys.mem_used_mb} / ${sys.mem_total_mb} MB`;
+      document.getElementById("sys-uptime").textContent = `已連續運行 ${sys.uptime}`;
+      document.getElementById("sys-ports").textContent = (sys.listening_ports || []).join(" · ") || "尚未監聽";
+      document.getElementById("sys-rmem").textContent = `UDP rmem_max: ${sys.rmem_max}`;
+
+      selectSubFormat(currentFmt, document.querySelector(`.tab-btn[data-fmt="${currentFmt}"]`));
+
+      const listEl = document.getElementById("node-list");
+      listEl.innerHTML = "";
+      for (const n of data.nodes) {
+        const item = document.createElement("div");
+        item.className = "node-item";
+        const coreClass = n.core === "Xray-core" ? "badge-info" : "badge-ok";
+        item.innerHTML = `
+          <div class="node-info">
+            <div class="node-title">
+              <span>${n.name}</span>
+              <span class="badge ${coreClass}">${n.core}</span>
+              <span class="badge badge-warn">${n.protocol}</span>
+            </div>
+            <div class="node-meta">傳輸：${n.transport} ｜ 連接埠：${n.port} ｜ 偽裝 SNI：${n.sni}</div>
+          </div>
+          <div class="node-actions">
+            <button class="btn btn-sm" data-uri="${encodeURIComponent(n.uri)}" onclick="copyNodeUri(this)">複製連結</button>
+            <button class="btn btn-sm" data-uri="${encodeURIComponent(n.uri)}" data-name="${n.name}" onclick="qrNodeUri(this)">QR Code</button>
+          </div>
+        `;
+        listEl.appendChild(item);
+      }
+    }
+
+    function copyNodeUri(btn) {
+      copyText(decodeURIComponent(btn.dataset.uri), "已複製節點連結");
+    }
+
+    function qrNodeUri(btn) {
+      showQr(decodeURIComponent(btn.dataset.uri), btn.dataset.name);
+    }
+
+    function copyAllNodes() {
+      if (!state || !state.nodes) return;
+      const all = state.nodes.map(n => `# ${n.name}\n${n.uri}`).join("\n\n");
+      copyText(all, `已複製全部 ${state.nodes.length} 個節點連結`);
+    }
+
+    async function rotateKeys() {
+      if (!confirm("確定要輪換所有節點密鑰嗎？輪換後舊的連線連結會立即失效。")) return;
+      const btn = document.getElementById("btn-rotate");
+      btn.disabled = true;
+      btn.textContent = "輪換中...";
+      try {
+        const resetSub = document.getElementById("chk-reset-sub").checked;
+        const res = await fetch("/api/rotate", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ reset_sub_token: resetSub }),
+        });
+        const data = await res.json();
+        if (data.ok) {
+          toast("已換發全新密鑰並更新設定！");
+          await loadStatus();
+        } else {
+          alert("輪換失敗：" + (data.error || data.output));
+        }
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "一鍵輪換所有節點密鑰";
+      }
+    }
+
+    async function restartSvc(svc) {
+      const res = await fetch("/api/restart", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ service: svc }),
+      });
+      const data = await res.json();
+      if (data.ok) {
+        toast(data.message);
+        setTimeout(loadStatus, 1000);
+      } else {
+        alert(data.error || "重啟失敗");
+      }
+    }
+
+    document.getElementById("login-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const pwd = document.getElementById("login-pass").value;
+      const res = await fetch("/api/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ password: pwd }),
+      });
+      const data = await res.json();
+      if (data.ok) {
+        document.getElementById("login-err").textContent = "";
+        await loadStatus();
+      } else {
+        document.getElementById("login-err").textContent = data.error || "登入失敗";
+      }
+    });
+
+    async function logout() {
+      await fetch("/api/logout", { method: "POST" });
+      await loadStatus();
+    }
+
+    loadStatus();
+  </script>
+</body>
+</html>
