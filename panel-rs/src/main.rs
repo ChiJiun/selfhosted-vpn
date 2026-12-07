@@ -827,7 +827,97 @@ fn parse_nodes(base_dir: &Path, env_map: &HashMap<String, String>) -> Vec<NodeIn
         }
     }
 
+    append_remote_nodes(&mut nodes, base_dir, env_map);
     nodes
+}
+
+fn append_remote_nodes(nodes: &mut Vec<NodeInfo>, base_dir: &Path, env_map: &HashMap<String, String>) {
+    let nodes_name = env_map
+        .get("NODES_FILE")
+        .cloned()
+        .unwrap_or_else(|| "nodes.json".into());
+    let nodes_path = base_dir.join(nodes_name);
+    let raw = match fs::read_to_string(&nodes_path) {
+        Ok(s) => s,
+        Err(_) => return,
+    };
+    let arr = match parse_json(&raw).and_then(|v| v.as_arr().map(|a| a.to_vec())) {
+        Some(a) => a,
+        None => return,
+    };
+    let base_snapshot = nodes.clone();
+    for entry in arr {
+        let enabled = entry.get("enabled").and_then(|v| v.as_bool()).unwrap_or(true);
+        let is_local = entry.get("local").and_then(|v| v.as_bool()).unwrap_or(false);
+        if !enabled || is_local {
+            continue;
+        }
+        let host = entry.get("host").and_then(|v| v.as_str()).unwrap_or("").trim();
+        if host.is_empty() || host == "YOUR_SERVER_IP" || host == "203.0.113.10" {
+            continue;
+        }
+        let id = entry.get("id").and_then(|v| v.as_str()).unwrap_or(host);
+        let label = entry
+            .get("name")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or(id);
+
+        for n in &base_snapshot {
+            let new_name = format!("{label}-{}", n.name);
+            let new_uri = if let Some((before_at, after_at)) = n.uri.split_once('@') {
+                if let Some((old_host_port, rest)) = after_at.split_once('/') {
+                    let port_part = old_host_port.rsplit_once(':').map(|(_, p)| format!(":{p}")).unwrap_or_default();
+                    let base_part = format!("{before_at}@{host}{port_part}/{rest}");
+                    if let Some((no_frag, _)) = base_part.split_once('#') {
+                        format!("{no_frag}#{}", url_encode(&new_name))
+                    } else {
+                        base_part
+                    }
+                } else {
+                    n.uri.clone()
+                }
+            } else {
+                n.uri.clone()
+            };
+
+            let new_meta = match &n.meta {
+                NodeMeta::Vless { port, uuid, flow, sni, pbk, sid, .. } => NodeMeta::Vless {
+                    server: host.to_string(),
+                    port: *port,
+                    uuid: uuid.clone(),
+                    flow: flow.clone(),
+                    sni: sni.clone(),
+                    pbk: pbk.clone(),
+                    sid: sid.clone(),
+                },
+                NodeMeta::Hysteria2 { port, password, sni, .. } => NodeMeta::Hysteria2 {
+                    server: host.to_string(),
+                    port: *port,
+                    password: password.clone(),
+                    sni: sni.clone(),
+                },
+                NodeMeta::AnyTls { port, password, sni, .. } => NodeMeta::AnyTls {
+                    server: host.to_string(),
+                    port: *port,
+                    password: password.clone(),
+                    sni: sni.clone(),
+                },
+            };
+
+            nodes.push(NodeInfo {
+                id: format!("{id}-{}", n.id),
+                core: n.core.clone(),
+                protocol: n.protocol.clone(),
+                transport: n.transport.clone(),
+                port: n.port,
+                sni: n.sni.clone(),
+                name: new_name,
+                uri: new_uri,
+                meta: new_meta,
+            });
+        }
+    }
 }
 
 fn render_clash_yaml(nodes: &[NodeInfo]) -> String {

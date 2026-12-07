@@ -123,5 +123,9 @@ ${LINK_SB_ANYTLS}
 EOF
 chmod 600 client-link.txt
 
+if [[ "${SYNC_NODES:-1}" == "1" && -f "${NODES_FILE:-nodes.json}" && -x "./sync-nodes.sh" ]]; then
+    echo "=== 同步新密鑰至遠端節點 ==="
+    ./sync-nodes.sh || true
+fi
 echo "=== 已更新雙核心所有專屬連線密鑰！==="
 cat client-link.txt

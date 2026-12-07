@@ -258,6 +258,46 @@ def parse_nodes(env: dict[str, str]) -> list[dict]:
         except Exception:
             pass
 
+
+
+def append_remote_nodes(nodes: list[dict], base_dir: Path, env_map: dict[str, str]) -> None:
+    nodes_file = base_dir / env_map.get("NODES_FILE", "nodes.json")
+    if not nodes_file.exists():
+        return
+    try:
+        entries = json.loads(nodes_file.read_text(encoding="utf-8"))
+    except Exception:
+        return
+    if not isinstance(entries, list):
+        return
+    for entry in entries:
+        if not isinstance(entry, dict) or not entry.get("enabled", True):
+            continue
+        if entry.get("local", False):
+            continue
+        host = str(entry.get("host", "")).strip()
+        if not host or host in ("YOUR_SERVER_IP", "203.0.113.10"):
+            continue
+        label = str(entry.get("name") or entry.get("id") or host).strip()
+        for base_node in list(nodes):
+            orig_uri = base_node.get("uri", "")
+            orig_name = base_node.get("name", "")
+            # Replace @<ip>:<port> with @<host>:<port> and update fragment label
+            replaced = re.sub(r"@[^:/?#]+(:\d+)", rf"@{host}\1", orig_uri, count=1)
+            if "#" in replaced:
+                replaced = replaced.rsplit("#", 1)[0] + "#" + urllib.parse.quote(f"{label}-{orig_name}")
+            nodes.append({
+                "id": f"{entry.get('id', host)}-{base_node.get('id', 'node')}",
+                "core": base_node.get("core", ""),
+                "protocol": base_node.get("protocol", ""),
+                "transport": base_node.get("transport", ""),
+                "port": base_node.get("port", 0),
+                "sni": base_node.get("sni", ""),
+                "name": f"{label}-{orig_name}",
+                "uri": replaced,
+            })
+
+    append_remote_nodes(nodes, BASE_DIR, env)
     return nodes
 
 

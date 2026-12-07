@@ -1,0 +1,26 @@
+[
+  {
+    "id": "tokyo-main",
+    "name": "Tokyo-Main",
+    "host": "161.33.203.23",
+    "ssh_user": "ubuntu",
+    "ssh_port": 22,
+    "ssh_key": "~/.ssh/vpn_nodes_ed25519",
+    "remote_dir": "/home/ubuntu/projects/selfhosted-vpn",
+    "services": ["xray-gateway", "singbox-gateway"],
+    "enabled": true,
+    "local": true
+  },
+  {
+    "id": "backup-node-2",
+    "name": "Backup-Node-2",
+    "host": "203.0.113.10",
+    "ssh_user": "ubuntu",
+    "ssh_port": 22,
+    "ssh_key": "~/.ssh/vpn_nodes_ed25519",
+    "remote_dir": "/opt/selfhosted-vpn",
+    "services": ["xray-gateway", "singbox-gateway"],
+    "enabled": true,
+    "local": false
+  }
+]
