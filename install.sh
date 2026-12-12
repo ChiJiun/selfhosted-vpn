@@ -164,10 +164,17 @@ PUBLIC_IP=${PUBLIC_IP}
 EOF
 chmod 600 .env.local
 
+HY2_PIN=$(openssl x509 -in certs/hy2.crt -noout -fingerprint -sha256 2>/dev/null | cut -d= -f2 | tr -d ':' | tr 'A-F' 'a-f' || true)
+if [[ -n "${HY2_PIN}" ]]; then
+    HY2_TLS_PARAM="pinSHA256=${HY2_PIN}"
+else
+    HY2_TLS_PARAM="insecure=1"
+fi
+
 LINK_XRAY_REALITY="vless://${XRAY_UUID}@${PUBLIC_IP}:${VPN_PORT}?encryption=none&flow=xtls-rprx-vision&security=reality&sni=${REALITY_SNI}&fp=chrome&pbk=${XRAY_PUB}&sid=${XRAY_SID}&type=tcp#${NODE_PREFIX}-Xray-Reality"
-LINK_XRAY_HY2="hysteria2://${XRAY_HY2_AUTH}@${PUBLIC_IP}:${VPN_PORT}?sni=${HY2_SNI}&insecure=1#${NODE_PREFIX}-Xray-Hysteria2"
+LINK_XRAY_HY2="hysteria2://${XRAY_HY2_AUTH}@${PUBLIC_IP}:${VPN_PORT}?sni=${HY2_SNI}&${HY2_TLS_PARAM}#${NODE_PREFIX}-Xray-Hysteria2"
 LINK_SB_REALITY="vless://${SB_UUID}@${PUBLIC_IP}:${SB_PORT}?encryption=none&flow=xtls-rprx-vision&security=reality&sni=${REALITY_SNI}&fp=chrome&pbk=${SB_PUB}&sid=${SB_SID}&type=tcp#${NODE_PREFIX}-SB-Reality"
-LINK_SB_HY2="hysteria2://${SB_HY2_AUTH}@${PUBLIC_IP}:${SB_PORT}?sni=${HY2_SNI}&insecure=1#${NODE_PREFIX}-SB-Hysteria2"
+LINK_SB_HY2="hysteria2://${SB_HY2_AUTH}@${PUBLIC_IP}:${SB_PORT}?sni=${HY2_SNI}&${HY2_TLS_PARAM}#${NODE_PREFIX}-SB-Hysteria2"
 LINK_SB_ANYTLS="anytls://${SB_ANYTLS_AUTH}@${PUBLIC_IP}:${ANYTLS_PORT}?sni=${HY2_SNI}&insecure=1#${NODE_PREFIX}-SB-AnyTLS"
 
 cat <<EOF > client-link.txt

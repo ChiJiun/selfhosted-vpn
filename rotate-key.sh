@@ -93,17 +93,31 @@ if [[ -z "${PUBLIC_IP}" ]]; then
     PUBLIC_IP=$(curl -s --max-time 5 https://api.ipify.org || echo "YOUR_SERVER_IP")
 fi
 
-# 3. 若 systemd 服務運行中則平滑重啟
+# 3. 若 systemd 服務運行中則平滑重啟（若無 sudo 權限，回退以 SIGKILL 觸發 systemd Restart=on-failure）
 for svc in xray-gateway singbox-gateway; do
     if systemctl is-active --quiet "${svc}.service" 2>/dev/null; then
-        sudo -n systemctl restart "${svc}.service" 2>/dev/null || sudo systemctl restart "${svc}.service" || true
+        if ! sudo -n systemctl restart "${svc}.service" 2>/dev/null; then
+            MAIN_PID=$(systemctl show -p MainPID --value "${svc}.service" 2>/dev/null || echo 0)
+            if [[ "${MAIN_PID}" -gt 1 ]] && kill -9 "${MAIN_PID}" 2>/dev/null; then
+                sleep 1
+            else
+                echo "警告：無法自動重啟 ${svc}.service，請手動執行 sudo systemctl restart ${svc}.service" >&2
+            fi
+        fi
     fi
 done
 
+HY2_PIN=$(openssl x509 -in certs/hy2.crt -noout -fingerprint -sha256 2>/dev/null | cut -d= -f2 | tr -d ':' | tr 'A-F' 'a-f' || true)
+if [[ -n "${HY2_PIN}" ]]; then
+    HY2_TLS_PARAM="pinSHA256=${HY2_PIN}"
+else
+    HY2_TLS_PARAM="insecure=1"
+fi
+
 LINK_XRAY_REALITY="vless://${XRAY_UUID}@${PUBLIC_IP}:${XRAY_PORT}?encryption=none&flow=xtls-rprx-vision&security=reality&sni=${XRAY_SNI}&fp=chrome&pbk=${XRAY_PUB}&sid=${XRAY_SID}&type=tcp#${NODE_PREFIX}-Xray-Reality"
-LINK_XRAY_HY2="hysteria2://${XRAY_HY2_AUTH}@${PUBLIC_IP}:${XRAY_PORT}?sni=${HY2_SNI}&insecure=1#${NODE_PREFIX}-Xray-Hysteria2"
+LINK_XRAY_HY2="hysteria2://${XRAY_HY2_AUTH}@${PUBLIC_IP}:${XRAY_PORT}?sni=${HY2_SNI}&${HY2_TLS_PARAM}#${NODE_PREFIX}-Xray-Hysteria2"
 LINK_SB_REALITY="vless://${SB_UUID}@${PUBLIC_IP}:${SB_PORT}?encryption=none&flow=xtls-rprx-vision&security=reality&sni=${SB_SNI}&fp=chrome&pbk=${SB_PUB}&sid=${SB_SID}&type=tcp#${NODE_PREFIX}-SB-Reality"
-LINK_SB_HY2="hysteria2://${SB_HY2_AUTH}@${PUBLIC_IP}:${SB_PORT}?sni=${HY2_SNI}&insecure=1#${NODE_PREFIX}-SB-Hysteria2"
+LINK_SB_HY2="hysteria2://${SB_HY2_AUTH}@${PUBLIC_IP}:${SB_PORT}?sni=${HY2_SNI}&${HY2_TLS_PARAM}#${NODE_PREFIX}-SB-Hysteria2"
 LINK_SB_ANYTLS="anytls://${SB_ANYTLS_AUTH}@${PUBLIC_IP}:${ANYTLS_PORT}?sni=${HY2_SNI}&insecure=1#${NODE_PREFIX}-SB-AnyTLS"
 
 cat <<EOF > client-link.txt
