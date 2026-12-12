@@ -562,9 +562,14 @@
       document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
       if (btnEl) btnEl.classList.add("active");
       if (!state) return;
-      const origin = window.location.origin;
-      const base = `${origin}/sub/${state.sub_token}`;
-      currentSubUrl = fmt === "base64" ? base : `${base}?format=${fmt}`;
+      if (state.sub_base) {
+        // 控制端模式：訂閱檔已發佈到公開節點的靜態路徑
+        const file = { base64: "base64.txt", clash: "clash.yaml", singbox: "singbox.json" }[fmt];
+        currentSubUrl = `${state.sub_base}/${file}`;
+      } else {
+        const base = `${window.location.origin}/sub/${state.sub_token}`;
+        currentSubUrl = fmt === "base64" ? base : `${base}?format=${fmt}`;
+      }
       document.getElementById("sub-url-box").textContent = currentSubUrl;
       showQr(currentSubUrl, `統一訂閱連結 (${fmt.toUpperCase()})`);
     }

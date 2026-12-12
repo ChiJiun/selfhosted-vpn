@@ -5,6 +5,7 @@ cd "$(dirname "$0")"
 
 NODES_FILE="${NODES_FILE:-nodes.json}"
 DRY_RUN="${DRY_RUN:-0}"
+export NODES_FILE DRY_RUN
 
 if [[ ! -f "${NODES_FILE}" ]]; then
     echo "找不到 ${NODES_FILE}（可先複製 nodes.example.json 為 nodes.json 並填入遠端 VM 資訊）"
@@ -17,11 +18,12 @@ if [[ ! -f "config.json" || ! -f "singbox.json" ]]; then
 fi
 
 python3 - <<PY
-import json, os, shlex, subprocess, sys
+import json, os, shlex, shutil, subprocess, sys, tempfile
 from pathlib import Path
 
 nodes_path = Path(os.environ["NODES_FILE"])
 dry_run = os.environ.get("DRY_RUN", "0") == "1"
+failed = []
 base_dir = Path.cwd()
 
 nodes = json.loads(nodes_path.read_text(encoding="utf-8"))
@@ -56,9 +58,36 @@ for n in nodes:
     ssh_opts = ["-i", key, "-p", port, "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new"]
     remote_target = f"{user}@{host}"
 
-    local_paths = [str(base_dir / f) for f in sync_files if (base_dir / f).exists()]
+    # 設定檔裡的憑證路徑是本機絕對路徑；推送前改寫成遠端目錄，否則遠端服務找不到憑證
+    stage = Path(tempfile.mkdtemp(prefix="vpn-sync-"))
+    os.chmod(stage, 0o700)
+    local_prefix = str(base_dir) + "/"
+    remote_prefix = remote_dir + "/"
+
+    def rewrite(value):
+        if isinstance(value, str) and value.startswith(local_prefix + "certs/"):
+            return remote_prefix + value[len(local_prefix):]
+        if isinstance(value, dict):
+            return {k: rewrite(v) for k, v in value.items()}
+        if isinstance(value, list):
+            return [rewrite(v) for v in value]
+        return value
+
+    local_paths = []
+    for f in sync_files:
+        src = base_dir / f
+        if not src.exists():
+            continue
+        if f.endswith(".json"):
+            dst = stage / f
+            dst.write_text(json.dumps(rewrite(json.loads(src.read_text(encoding="utf-8"))), indent=2), encoding="utf-8")
+            os.chmod(dst, 0o600)
+            local_paths.append(str(dst))
+        else:
+            local_paths.append(str(src))
     if not local_paths:
         print(f"[略過] {nid} 沒有可推送的設定或憑證檔案")
+        shutil.rmtree(stage, ignore_errors=True)
         continue
 
     remote_cmds = [f"mkdir -p {shlex.quote(remote_dir)}"]
@@ -69,18 +98,27 @@ for n in nodes:
     if dry_run:
         print("  [DRY-RUN] scp", *ssh_opts, *local_paths, f"{remote_target}:{remote_dir}/")
         print("  [DRY-RUN] ssh", *ssh_opts, remote_target, " && ".join(remote_cmds))
+        shutil.rmtree(stage, ignore_errors=True)
         continue
 
     scp_cmd = ["scp", *ssh_opts, "-r", *local_paths, f"{remote_target}:{remote_dir}/"]
+    scp_cmd[scp_cmd.index("-p")] = "-P"  # scp 的連接埠參數是大寫 -P
     res_scp = subprocess.run(scp_cmd, text=True)
+    shutil.rmtree(stage, ignore_errors=True)
     if res_scp.returncode != 0:
         print(f"[失敗] {nid} 檔案推送失敗 (exit {res_scp.returncode})", file=sys.stderr)
+        failed.append(nid)
         continue
 
     ssh_cmd = ["ssh", *ssh_opts, remote_target, " && ".join(remote_cmds)]
     res_ssh = subprocess.run(ssh_cmd, text=True)
     if res_ssh.returncode != 0:
-        print(f"[警告] {nid} 檔案已推送，但遠端服務重啟失敗 (exit {res_ssh.returncode})，請檢查遠端 sudo 權限", file=sys.stderr)
+        print(f"[失敗] {nid} 檔案已推送，但遠端服務重啟失敗 (exit {res_ssh.returncode})，請檢查遠端 sudo 權限", file=sys.stderr)
+        failed.append(nid)
     else:
         print(f"[完成] {nid} 設定已同步並重啟服務")
+
+if failed:
+    print(f"同步失敗的節點：{', '.join(failed)}", file=sys.stderr)
+    sys.exit(1)
 PY

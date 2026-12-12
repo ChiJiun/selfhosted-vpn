@@ -54,6 +54,12 @@ mv "sing-box-${SB_VER}-${SB_ARCH}/sing-box" bin/sing-box
 chmod +x bin/sing-box
 rm -rf sb.tar.gz "sing-box-${SB_VER}-${SB_ARCH}"
 
+if [[ "${BINARIES_ONLY:-0}" == "1" ]]; then
+    # 控制端（筆電）或要沿用既有金鑰的節點：只更新核心執行檔，不產生新金鑰、不覆蓋設定
+    echo "=== BINARIES_ONLY=1：已下載 xray 與 sing-box，略過金鑰與設定產生 ==="
+    exit 0
+fi
+
 echo "=== 3. 安裝超低記憶體 Rust 控制面板 (vpn-panel-${PANEL_ARCH}) ==="
 PANEL_URL="${GH_HOST}/${PANEL_REPO}/releases/download/latest/vpn-panel-${PANEL_ARCH}"
 if curl -fsSL "$PANEL_URL" -o bin/vpn-panel 2>/dev/null && [[ -s bin/vpn-panel ]]; then

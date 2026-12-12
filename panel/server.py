@@ -5,13 +5,18 @@ Zero external dependencies (Python 3.9+ stdlib only).
 """
 
 import base64
+import hashlib
 import hmac
+import io
 import json
 import os
 import re
 import secrets
+import shlex
 import socket
+import ssl
 import subprocess
+import tarfile
 import time
 import urllib.parse
 import urllib.request
@@ -75,6 +80,21 @@ def get_public_ip(env: dict[str, str]) -> str:
         except Exception:
             continue
     return "YOUR_SERVER_IP"
+
+
+def hy2_pin() -> str:
+    """certs/hy2.crt 的 SHA-256 指紋（小寫 hex），讀不到時回傳空字串。"""
+    try:
+        pem = (BASE_DIR / "certs" / "hy2.crt").read_text(encoding="ascii")
+        return hashlib.sha256(ssl.PEM_cert_to_DER_cert(pem)).hexdigest()
+    except Exception:
+        return ""
+
+
+def hy2_tls_param() -> str:
+    # 自簽憑證沒有 SAN，必須 insecure=1；pinSHA256 另外強制比對憑證指紋
+    pin = hy2_pin()
+    return f"insecure=1&pinSHA256={pin}" if pin else "insecure=1"
 
 
 def derive_xray_pubkey(priv_key: str) -> str:
@@ -148,7 +168,7 @@ def parse_nodes(env: dict[str, str]) -> list[dict]:
                     client = inb.get("settings", {}).get("clients", [{}])[0]
                     auth = client.get("auth", "")
                     name = f"{prefix}-Xray-Hysteria2"
-                    uri = f"hysteria2://{auth}@{ip}:{port}?sni={hy2_sni}&insecure=1#{urllib.parse.quote(name)}"
+                    uri = f"hysteria2://{auth}@{ip}:{port}?sni={hy2_sni}&{hy2_tls_param()}#{urllib.parse.quote(name)}"
                     nodes.append({
                         "id": "xray-hysteria2",
                         "core": "Xray-core",
@@ -214,7 +234,7 @@ def parse_nodes(env: dict[str, str]) -> list[dict]:
                     pwd = user.get("password", "")
                     sni = tls.get("server_name", hy2_sni)
                     name = f"{prefix}-SB-Hysteria2"
-                    uri = f"hysteria2://{pwd}@{ip}:{port}?sni={sni}&insecure=1#{urllib.parse.quote(name)}"
+                    uri = f"hysteria2://{pwd}@{ip}:{port}?sni={sni}&{hy2_tls_param()}#{urllib.parse.quote(name)}"
                     nodes.append({
                         "id": "sb-hysteria2",
                         "core": "sing-box",
@@ -258,47 +278,77 @@ def parse_nodes(env: dict[str, str]) -> list[dict]:
         except Exception:
             pass
 
+    if is_controller(env):
+        # 控制端本身不是 VPN 節點：本機設定只當範本，實際節點全部來自 nodes.json
+        return clone_for_remote_nodes(nodes, load_node_entries(env), include_local=True)
+    return nodes + clone_for_remote_nodes(nodes, load_node_entries(env), include_local=False)
 
 
-def append_remote_nodes(nodes: list[dict], base_dir: Path, env_map: dict[str, str]) -> None:
-    nodes_file = base_dir / env_map.get("NODES_FILE", "nodes.json")
+def is_controller(env: dict[str, str]) -> bool:
+    return env.get("PANEL_MODE", "").strip().lower() == "controller"
+
+
+def load_node_entries(env: dict[str, str]) -> list[dict]:
+    """讀取 nodes.json 中啟用且 host 有效的節點。"""
+    nodes_file = BASE_DIR / env.get("NODES_FILE", "nodes.json")
     if not nodes_file.exists():
-        return
+        return []
     try:
         entries = json.loads(nodes_file.read_text(encoding="utf-8"))
     except Exception:
-        return
+        return []
     if not isinstance(entries, list):
-        return
+        return []
+    valid = []
     for entry in entries:
         if not isinstance(entry, dict) or not entry.get("enabled", True):
-            continue
-        if entry.get("local", False):
             continue
         host = str(entry.get("host", "")).strip()
         if not host or host in ("YOUR_SERVER_IP", "203.0.113.10"):
             continue
-        label = str(entry.get("name") or entry.get("id") or host).strip()
-        for base_node in list(nodes):
-            orig_uri = base_node.get("uri", "")
-            orig_name = base_node.get("name", "")
-            # Replace @<ip>:<port> with @<host>:<port> and update fragment label
-            replaced = re.sub(r"@[^:/?#]+(:\d+)", rf"@{host}\1", orig_uri, count=1)
-            if "#" in replaced:
-                replaced = replaced.rsplit("#", 1)[0] + "#" + urllib.parse.quote(f"{label}-{orig_name}")
-            nodes.append({
-                "id": f"{entry.get('id', host)}-{base_node.get('id', 'node')}",
-                "core": base_node.get("core", ""),
-                "protocol": base_node.get("protocol", ""),
-                "transport": base_node.get("transport", ""),
-                "port": base_node.get("port", 0),
-                "sni": base_node.get("sni", ""),
-                "name": f"{label}-{orig_name}",
-                "uri": replaced,
-            })
+        valid.append(entry)
+    return valid
 
-    append_remote_nodes(nodes, BASE_DIR, env)
-    return nodes
+
+def clone_for_remote_nodes(templates: list[dict], entries: list[dict], include_local: bool) -> list[dict]:
+    """把範本節點複製到每台節點主機，改寫 server、連結與名稱（含 meta，供 Clash／sing-box 使用）。"""
+    cloned: list[dict] = []
+    for entry in entries:
+        if entry.get("local", False) and not include_local:
+            continue
+        host = str(entry.get("host", "")).strip()
+        label = str(entry.get("name") or entry.get("id") or host).strip()
+        for base_node in templates:
+            name = f"{label}-{base_node['name']}"
+            uri = re.sub(r"@[^:/?#]+(:\d+)", lambda m: f"@{host}{m.group(1)}", base_node["uri"], count=1)
+            uri = uri.rsplit("#", 1)[0] + "#" + urllib.parse.quote(name)
+            meta = dict(base_node["meta"])
+            meta["server"] = host
+            cloned.append({
+                **base_node,
+                "id": f"{entry.get('id', host)}-{base_node['id']}",
+                "kind": base_node.get("kind", base_node["id"]),
+                "name": name,
+                "uri": uri,
+                "meta": meta,
+                "node_id": str(entry.get("id", host)),
+            })
+    return cloned
+
+
+PROTOCOL_PRIORITY = {"xray-reality": 0, "sb-reality": 1, "xray-hysteria2": 2, "sb-hysteria2": 3, "sb-anytls": 4}
+
+
+def failover_order(nodes: list[dict]) -> list[dict]:
+    """失效切換順序：依 nodes.json 的主機順序，同一台主機內 Reality 優先，再 Hysteria 2、AnyTLS。"""
+    host_rank: dict[str, int] = {}
+    for n in nodes:
+        host_rank.setdefault(n["meta"]["server"], len(host_rank))
+
+    def key(n: dict) -> tuple[int, int]:
+        return host_rank[n["meta"]["server"]], PROTOCOL_PRIORITY.get(n.get("kind", n["id"]), 9)
+
+    return sorted(nodes, key=key)
 
 
 def render_clash_yaml(nodes: list[dict]) -> str:
@@ -334,6 +384,7 @@ def render_clash_yaml(nodes: list[dict]) -> str:
                 f"    password: {m['password']}\n"
                 f"    sni: {m['sni']}\n"
                 f"    skip-cert-verify: true"
+                + (f"\n    fingerprint: {hy2_pin()}" if hy2_pin() else "")
             )
         elif m["type"] == "anytls":
             proxies_yaml.append(
@@ -348,6 +399,7 @@ def render_clash_yaml(nodes: list[dict]) -> str:
             )
 
     names_block = "\n".join(names)
+    failover_block = "\n".join(f"      - {n['name']}" for n in failover_order(nodes))
     proxies_block = "\n".join(proxies_yaml)
     return (
         "mixed-port: 7890\n"
@@ -360,9 +412,16 @@ def render_clash_yaml(nodes: list[dict]) -> str:
         "  - name: Proxy\n"
         "    type: select\n"
         "    proxies:\n"
+        "      - Auto-Failover\n"
         "      - Auto-Fastest\n"
         f"{names_block}\n"
         "      - DIRECT\n"
+        "  - name: Auto-Failover\n"
+        "    type: fallback\n"
+        "    url: https://www.gstatic.com/generate_204\n"
+        "    interval: 120\n"
+        "    proxies:\n"
+        f"{failover_block}\n"
         "  - name: Auto-Fastest\n"
         "    type: url-test\n"
         "    url: https://www.gstatic.com/generate_204\n"
@@ -548,6 +607,136 @@ def get_system_metrics() -> dict:
     }
 
 
+# ---------- 控制端模式（PANEL_MODE=controller）：透過 SSH 管理 nodes.json 中的節點 ----------
+
+REMOTE_STATUS_SCRIPT = r"""
+x=$(systemctl is-active xray-gateway.service 2>/dev/null || true)
+s=$(systemctl is-active singbox-gateway.service 2>/dev/null || true)
+cc=$(cat /proc/sys/net/ipv4/tcp_congestion_control 2>/dev/null || echo unknown)
+up=$(cut -d. -f1 /proc/uptime 2>/dev/null || echo 0)
+mt=$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo)
+ma=$(awk '/MemAvailable/ {print int($2/1024)}' /proc/meminfo)
+echo "$x|$s|$cc|$up|$mt|$ma|$(hostname)"
+"""
+
+
+def ssh_base(entry: dict) -> list[str]:
+    key = os.path.expanduser(str(entry.get("ssh_key", "~/.ssh/vpn_nodes_ed25519")))
+    user = str(entry.get("ssh_user", "ubuntu")).strip()
+    return [
+        "ssh", "-i", key, "-p", str(entry.get("ssh_port", 22)),
+        "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", "-o", "StrictHostKeyChecking=accept-new",
+        f"{user}@{str(entry.get('host', '')).strip()}",
+    ]
+
+
+def remote_node_status(entry: dict) -> dict:
+    status = {
+        "id": str(entry.get("id", entry.get("host"))),
+        "name": str(entry.get("name") or entry.get("id") or entry.get("host")),
+        "host": str(entry.get("host", "")),
+        "reachable": False,
+        "xray": "unknown",
+        "singbox": "unknown",
+    }
+    try:
+        res = subprocess.run([*ssh_base(entry), REMOTE_STATUS_SCRIPT], capture_output=True, text=True, timeout=15)
+        parts = res.stdout.strip().splitlines()[-1].split("|") if res.stdout.strip() else []
+        if res.returncode == 0 and len(parts) == 7:
+            secs = int(parts[3] or 0)
+            mem_total, mem_avail = int(parts[4] or 0), int(parts[5] or 0)
+            status.update({
+                "reachable": True,
+                "xray": parts[0] or "unknown",
+                "singbox": parts[1] or "unknown",
+                "tcp_cc": parts[2],
+                "uptime": f"{secs // 86400}d {secs % 86400 // 3600}h {secs % 3600 // 60}m",
+                "mem_used_mb": max(0, mem_total - mem_avail),
+                "mem_total_mb": mem_total,
+                "hostname": parts[6],
+            })
+    except Exception:
+        pass
+    return status
+
+
+def restart_remote_service(entry: dict, svc: str) -> tuple[bool, str]:
+    try:
+        res = subprocess.run(
+            [*ssh_base(entry), f"sudo -n systemctl restart {svc}.service"],
+            capture_output=True, text=True, timeout=20,
+        )
+        return res.returncode == 0, (res.stderr or res.stdout).strip()
+    except Exception as exc:
+        return False, str(exc)
+
+
+def render_subscription_files(nodes: list[dict]) -> dict[str, str]:
+    uris = "\n".join(n["uri"] for n in nodes)
+    return {
+        "clash.yaml": render_clash_yaml(nodes),
+        "singbox.json": render_singbox_client_json(nodes),
+        "base64.txt": base64.b64encode(uris.encode("utf-8")).decode("ascii"),
+    }
+
+
+PUBLISH_MARKER = ".vpn-sub"
+
+
+def publish_subscription(env: dict[str, str]) -> tuple[bool, str]:
+    """把訂閱檔推到 SUB_PUBLISH_NODE 的 SUB_PUBLISH_DIR/<SUB_TOKEN>/，並移除舊 token 的目錄。"""
+    node_id = env.get("SUB_PUBLISH_NODE", "").strip()
+    publish_dir = env.get("SUB_PUBLISH_DIR", "").strip().rstrip("/")
+    token = env.get("SUB_TOKEN", "").strip()
+    if not node_id or not publish_dir or not token:
+        return False, "未設定 SUB_PUBLISH_NODE／SUB_PUBLISH_DIR 或 SUB_TOKEN，略過發佈"
+    if (
+        not re.fullmatch(r"[A-Za-z0-9_\-]{16,}", token)
+        or not re.fullmatch(r"(/[A-Za-z0-9._\-]+){2,}", publish_dir)
+        or any(part in (".", "..") for part in publish_dir.split("/"))
+    ):
+        return False, "SUB_TOKEN 或 SUB_PUBLISH_DIR 格式不安全，拒絕發佈"
+    entry = next((e for e in load_node_entries(env) if str(e.get("id")) == node_id), None)
+    if entry is None:
+        return False, f"nodes.json 找不到發佈節點 {node_id}"
+
+    nodes = parse_nodes(env)
+    if not nodes:
+        return False, "沒有任何可用節點，拒絕發佈空的訂閱"
+    files = render_subscription_files(nodes)
+    # 標記檔：清理舊 token 時只刪有這個標記的目錄，不會誤刪發佈目錄裡的其他東西
+    files[PUBLISH_MARKER] = "selfhosted-vpn subscription\n"
+    # 以 tar 串流一次送出，避免逐檔 scp；遠端先寫入暫存目錄再原子替換
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w") as tar:
+        for name, content in files.items():
+            data = content.encode("utf-8")
+            info = tarfile.TarInfo(name=name)
+            info.size = len(data)
+            info.mode = 0o644
+            tar.addfile(info, io.BytesIO(data))
+    q_dir = shlex.quote(publish_dir)
+    q_tok = shlex.quote(token)
+    remote = (
+        f"set -e; d={q_dir}; t={q_tok}; tmp=$(mktemp -d \"$d/.pub.XXXXXX\"); "
+        f"tar -xf - -C \"$tmp\"; chmod 755 \"$tmp\"; rm -rf \"$d/$t\"; mv \"$tmp\" \"$d/$t\"; "
+        f"for o in \"$d\"/*/; do o=${{o%/}}; [ \"$o\" = \"$d/$t\" ] && continue; "
+        f"[ -f \"$o/{PUBLISH_MARKER}\" ] && [ ! -L \"$o\" ] && rm -rf -- \"$o\"; done; true"
+    )
+    try:
+        res = subprocess.run([*ssh_base(entry), remote], input=buf.getvalue(), capture_output=True, timeout=30)
+        if res.returncode != 0:
+            return False, res.stderr.decode("utf-8", "replace").strip() or f"exit {res.returncode}"
+    except Exception as exc:
+        return False, str(exc)
+    return True, f"已發佈 {len(files)} 個訂閱檔到 {node_id}"
+
+
+def public_sub_base(env: dict[str, str]) -> str:
+    base = env.get("SUB_PUBLIC_BASE", "").strip().rstrip("/")
+    return f"{base}/{env.get('SUB_TOKEN', '')}" if base else ""
+
+
 class PanelHandler(BaseHTTPRequestHandler):
     def log_message(self, format: str, *args) -> None:
         return
@@ -652,6 +841,42 @@ class PanelHandler(BaseHTTPRequestHandler):
                 return
             nodes = parse_nodes(env)
             sub_token = env.get("SUB_TOKEN", "")
+            if is_controller(env):
+                hosts = [remote_node_status(e) for e in load_node_entries(env)]
+
+                def overall(key: str) -> str:
+                    states = [h[key] for h in hosts]
+                    if states and all(s == "active" for s in states):
+                        return "active"
+                    return " / ".join(f"{h['name']}: {h[key]}" for h in hosts) or "no-nodes"
+
+                self._send_json(
+                    200,
+                    {
+                        "ok": True,
+                        "mode": "controller",
+                        "public_ip": ", ".join(h["host"] for h in hosts),
+                        "node_prefix": env.get("NODE_PREFIX", "SelfHosted"),
+                        "system": {
+                            "hostname": f"控制端（{len(hosts)} 台節點）",
+                            "tcp_cc": "bbr" if hosts and all(h.get("tcp_cc") == "bbr" for h in hosts) else "mixed",
+                            "uptime": " / ".join(f"{h['name']}: {h.get('uptime', '無法連線')}" for h in hosts),
+                            "mem_used_mb": sum(h.get("mem_used_mb", 0) for h in hosts),
+                            "mem_total_mb": sum(h.get("mem_total_mb", 0) for h in hosts),
+                            "listening_ports": [f"{h['name']}: {'可連線' if h['reachable'] else '無法連線'}" for h in hosts],
+                            "rmem_max": "-",
+                        },
+                        "services": {
+                            "xray": {"status": overall("xray"), "version": "各節點"},
+                            "singbox": {"status": overall("singbox"), "version": "各節點"},
+                        },
+                        "hosts": hosts,
+                        "nodes": [{k: v for k, v in n.items() if k != "meta"} for n in nodes],
+                        "sub_token": sub_token,
+                        "sub_base": public_sub_base(env),
+                    },
+                )
+                return
             self._send_json(
                 200,
                 {
@@ -726,18 +951,23 @@ class PanelHandler(BaseHTTPRequestHandler):
                     env=cmd_env,
                     capture_output=True,
                     text=True,
-                    timeout=15,
+                    timeout=120 if is_controller(env) else 15,
                 )
                 PUBKEY_CACHE.clear()
-                self._send_json(
-                    200,
-                    {
-                        "ok": res.returncode == 0,
-                        "output": (res.stdout + "\n" + res.stderr).strip(),
-                    },
-                )
+                output = (res.stdout + "\n" + res.stderr).strip()
+                ok = res.returncode == 0
+                if ok and is_controller(env):
+                    pub_ok, pub_msg = publish_subscription(load_env())
+                    output += "\n" + pub_msg
+                    ok = pub_ok
+                self._send_json(200, {"ok": ok, "output": output})
             except Exception as exc:
                 self._send_json(500, {"ok": False, "error": str(exc)})
+            return
+
+        if path == "/api/publish":
+            ok, msg = publish_subscription(env)
+            self._send_json(200, {"ok": ok, "message" if ok else "error": msg})
             return
 
         if path == "/api/restart":
@@ -745,6 +975,14 @@ class PanelHandler(BaseHTTPRequestHandler):
             svc = data.get("service", "")
             if svc not in ("xray-gateway", "singbox-gateway"):
                 self._send_json(400, {"ok": False, "error": "invalid service"})
+                return
+            if is_controller(env):
+                results = [(e, *restart_remote_service(e, svc)) for e in load_node_entries(env)]
+                failed = [f"{e.get('name') or e.get('id')}: {msg or '失敗'}" for e, ok, msg in results if not ok]
+                if failed:
+                    self._send_json(200, {"ok": False, "error": "部分節點重啟失敗：" + "；".join(failed)})
+                else:
+                    self._send_json(200, {"ok": True, "message": f"{svc} 已在 {len(results)} 台節點重啟"})
                 return
             try:
                 res = subprocess.run(
