@@ -164,10 +164,20 @@ PUBLIC_IP=${PUBLIC_IP}
 EOF
 chmod 600 .env.local
 
+HY2_PIN=$(openssl x509 -in certs/hy2.crt -noout -fingerprint -sha256 2>/dev/null | cut -d= -f2 | tr -d ':' | tr 'A-F' 'a-f' || true)
+# 自簽憑證沒有 SAN，官方用戶端的一般驗證必定失敗，所以仍需 insecure=1；
+# pinSHA256 會在略過一般驗證後另外比對憑證指紋，確保連到的是自己的伺服器。
+if [[ -n "${HY2_PIN}" ]]; then
+    HY2_TLS_PARAM="insecure=1&pinSHA256=${HY2_PIN}"
+else
+    echo "警告：無法計算 certs/hy2.crt 的指紋，Hysteria 2 連結將不驗證伺服器憑證" >&2
+    HY2_TLS_PARAM="insecure=1"
+fi
+
 LINK_XRAY_REALITY="vless://${XRAY_UUID}@${PUBLIC_IP}:${VPN_PORT}?encryption=none&flow=xtls-rprx-vision&security=reality&sni=${REALITY_SNI}&fp=chrome&pbk=${XRAY_PUB}&sid=${XRAY_SID}&type=tcp#${NODE_PREFIX}-Xray-Reality"
-LINK_XRAY_HY2="hysteria2://${XRAY_HY2_AUTH}@${PUBLIC_IP}:${VPN_PORT}?sni=${HY2_SNI}&insecure=1#${NODE_PREFIX}-Xray-Hysteria2"
+LINK_XRAY_HY2="hysteria2://${XRAY_HY2_AUTH}@${PUBLIC_IP}:${VPN_PORT}?sni=${HY2_SNI}&${HY2_TLS_PARAM}#${NODE_PREFIX}-Xray-Hysteria2"
 LINK_SB_REALITY="vless://${SB_UUID}@${PUBLIC_IP}:${SB_PORT}?encryption=none&flow=xtls-rprx-vision&security=reality&sni=${REALITY_SNI}&fp=chrome&pbk=${SB_PUB}&sid=${SB_SID}&type=tcp#${NODE_PREFIX}-SB-Reality"
-LINK_SB_HY2="hysteria2://${SB_HY2_AUTH}@${PUBLIC_IP}:${SB_PORT}?sni=${HY2_SNI}&insecure=1#${NODE_PREFIX}-SB-Hysteria2"
+LINK_SB_HY2="hysteria2://${SB_HY2_AUTH}@${PUBLIC_IP}:${SB_PORT}?sni=${HY2_SNI}&${HY2_TLS_PARAM}#${NODE_PREFIX}-SB-Hysteria2"
 LINK_SB_ANYTLS="anytls://${SB_ANYTLS_AUTH}@${PUBLIC_IP}:${ANYTLS_PORT}?sni=${HY2_SNI}&insecure=1#${NODE_PREFIX}-SB-AnyTLS"
 
 cat <<EOF > client-link.txt
