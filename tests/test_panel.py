@@ -47,7 +47,9 @@ def write_fixture(base: Path) -> None:
     (base / "nodes.json").write_text(json.dumps(nodes), encoding="utf-8")
 
 
-class PanelNodesTest(unittest.TestCase):
+class FixtureCase(unittest.TestCase):
+    """共用的臨時設定與 server 模組路徑替換（本身沒有測試）。"""
+
     def setUp(self) -> None:
         self.base = Path(tempfile.mkdtemp(prefix="panel-test-"))
         write_fixture(self.base)
@@ -66,6 +68,8 @@ class PanelNodesTest(unittest.TestCase):
     def env(self, **extra: str) -> dict:
         return {"NODE_PREFIX": "SH", "HY2_SNI": "www.bing.com", "PUBLIC_IP": "192.0.2.9", **extra}
 
+
+class PanelNodesTest(FixtureCase):
     def test_standalone_mode_returns_local_and_remote_nodes(self) -> None:
         nodes = server.parse_nodes(self.env())
         self.assertIsInstance(nodes, list)
@@ -138,6 +142,81 @@ class PanelNodesTest(unittest.TestCase):
         ))
         self.assertFalse(ok)
         self.assertIn("找不到", msg)
+
+
+@unittest.skipUnless(shutil.which("bash") and sys.platform != "win32", "需要 Linux bash")
+class PublishCleanupTest(FixtureCase):
+    def test_publish_only_removes_previous_subscription_dirs(self) -> None:
+        pub = self.base / "www" / "vpn-sub"
+        (pub / "othersite").mkdir(parents=True)
+        (pub / ".ssh").mkdir()
+        (pub / "othersite" / "index.html").write_text("keep")
+        old = pub / ("o" * 32)
+        old.mkdir()
+        (old / server.PUBLISH_MARKER).write_text("")
+        token = "n" * 32
+        with mock.patch.object(server, "ssh_base", lambda entry: ["bash", "-c"]):
+            ok, msg = server.publish_subscription(self.env(
+                PANEL_MODE="controller", SUB_PUBLISH_NODE="tokyo", SUB_PUBLISH_DIR=str(pub), SUB_TOKEN=token,
+            ))
+        self.assertTrue(ok, msg)
+        self.assertTrue((pub / token / "clash.yaml").is_file())
+        self.assertFalse(old.exists())
+        self.assertTrue((pub / "othersite" / "index.html").is_file())
+        self.assertTrue((pub / ".ssh").is_dir())
+
+    def test_publish_rejects_dot_segments(self) -> None:
+        ok, _ = server.publish_subscription(self.env(
+            PANEL_MODE="controller", SUB_PUBLISH_NODE="tokyo", SUB_PUBLISH_DIR="/var/../home", SUB_TOKEN="x" * 32,
+        ))
+        self.assertFalse(ok)
+
+
+@unittest.skipUnless(shutil.which("bash") and sys.platform != "win32", "需要 Linux bash")
+class SyncNodesTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.work = Path(tempfile.mkdtemp(prefix="sync-test-"))
+        self.addCleanup(shutil.rmtree, self.work, True)
+        shutil.copy(REPO / "sync-nodes.sh", self.work / "sync-nodes.sh")
+        cert_path = str(self.work / "certs" / "hy2.crt")
+        (self.work / "config.json").write_text(json.dumps({"tls": {"certificateFile": cert_path}}))
+        (self.work / "singbox.json").write_text(json.dumps({"certificate_path": cert_path}))
+        (self.work / "nodes.json").write_text(json.dumps([
+            {"id": "a", "host": "198.51.100.1", "remote_dir": "/opt/vpn", "ssh_port": 2222},
+        ]))
+        self.bin = self.work / "fakebin"
+        self.bin.mkdir()
+        self.log = self.work / "calls.log"
+
+    def fake(self, name: str, exit_code: int) -> None:
+        script = self.bin / name
+        script.write_text(
+            "#!/usr/bin/env bash\n"
+            f'echo "{name} $*" >> "{self.log}"\n'
+            'for a in "$@"; do [ -f "$a" ] && case "$a" in *.json) cat "$a" >> "' + str(self.log) + '";; esac; done\n'
+            f"exit {exit_code}\n"
+        )
+        script.chmod(0o755)
+
+    def run_sync(self) -> subprocess.CompletedProcess:
+        env = {"PATH": f"{self.bin}:/usr/bin:/bin", "HOME": str(self.work)}
+        return subprocess.run(["bash", "sync-nodes.sh"], cwd=self.work, env=env, capture_output=True, text=True)
+
+    def test_sync_rewrites_cert_paths_and_uses_scp_capital_p(self) -> None:
+        self.fake("scp", 0)
+        self.fake("ssh", 0)
+        res = self.run_sync()
+        self.assertEqual(res.returncode, 0, res.stderr)
+        calls = self.log.read_text()
+        self.assertIn("/opt/vpn/certs/hy2.crt", calls)
+        self.assertNotIn(str(self.work / "certs"), calls)
+        self.assertRegex(calls, r"scp .*-P 2222")
+
+    def test_sync_fails_when_a_node_fails(self) -> None:
+        self.fake("scp", 0)
+        self.fake("ssh", 1)
+        res = self.run_sync()
+        self.assertNotEqual(res.returncode, 0)
 
 
 if __name__ == "__main__":

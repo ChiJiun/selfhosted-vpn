@@ -5,6 +5,7 @@ cd "$(dirname "$0")"
 
 NODES_FILE="${NODES_FILE:-nodes.json}"
 DRY_RUN="${DRY_RUN:-0}"
+export NODES_FILE DRY_RUN
 
 if [[ ! -f "${NODES_FILE}" ]]; then
     echo "找不到 ${NODES_FILE}（可先複製 nodes.example.json 為 nodes.json 並填入遠端 VM 資訊）"
@@ -22,6 +23,7 @@ from pathlib import Path
 
 nodes_path = Path(os.environ["NODES_FILE"])
 dry_run = os.environ.get("DRY_RUN", "0") == "1"
+failed = []
 base_dir = Path.cwd()
 
 nodes = json.loads(nodes_path.read_text(encoding="utf-8"))
@@ -105,12 +107,18 @@ for n in nodes:
     shutil.rmtree(stage, ignore_errors=True)
     if res_scp.returncode != 0:
         print(f"[失敗] {nid} 檔案推送失敗 (exit {res_scp.returncode})", file=sys.stderr)
+        failed.append(nid)
         continue
 
     ssh_cmd = ["ssh", *ssh_opts, remote_target, " && ".join(remote_cmds)]
     res_ssh = subprocess.run(ssh_cmd, text=True)
     if res_ssh.returncode != 0:
-        print(f"[警告] {nid} 檔案已推送，但遠端服務重啟失敗 (exit {res_ssh.returncode})，請檢查遠端 sudo 權限", file=sys.stderr)
+        print(f"[失敗] {nid} 檔案已推送，但遠端服務重啟失敗 (exit {res_ssh.returncode})，請檢查遠端 sudo 權限", file=sys.stderr)
+        failed.append(nid)
     else:
         print(f"[完成] {nid} 設定已同步並重啟服務")
+
+if failed:
+    print(f"同步失敗的節點：{', '.join(failed)}", file=sys.stderr)
+    sys.exit(1)
 PY

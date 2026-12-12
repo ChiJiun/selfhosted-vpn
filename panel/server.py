@@ -680,6 +680,9 @@ def render_subscription_files(nodes: list[dict]) -> dict[str, str]:
     }
 
 
+PUBLISH_MARKER = ".vpn-sub"
+
+
 def publish_subscription(env: dict[str, str]) -> tuple[bool, str]:
     """把訂閱檔推到 SUB_PUBLISH_NODE 的 SUB_PUBLISH_DIR/<SUB_TOKEN>/，並移除舊 token 的目錄。"""
     node_id = env.get("SUB_PUBLISH_NODE", "").strip()
@@ -687,13 +690,22 @@ def publish_subscription(env: dict[str, str]) -> tuple[bool, str]:
     token = env.get("SUB_TOKEN", "").strip()
     if not node_id or not publish_dir or not token:
         return False, "未設定 SUB_PUBLISH_NODE／SUB_PUBLISH_DIR 或 SUB_TOKEN，略過發佈"
-    if not re.fullmatch(r"[A-Za-z0-9_\-]{16,}", token) or not publish_dir.startswith("/") or publish_dir.count("/") < 2:
+    if (
+        not re.fullmatch(r"[A-Za-z0-9_\-]{16,}", token)
+        or not re.fullmatch(r"(/[A-Za-z0-9._\-]+){2,}", publish_dir)
+        or any(part in (".", "..") for part in publish_dir.split("/"))
+    ):
         return False, "SUB_TOKEN 或 SUB_PUBLISH_DIR 格式不安全，拒絕發佈"
     entry = next((e for e in load_node_entries(env) if str(e.get("id")) == node_id), None)
     if entry is None:
         return False, f"nodes.json 找不到發佈節點 {node_id}"
 
-    files = render_subscription_files(parse_nodes(env))
+    nodes = parse_nodes(env)
+    if not nodes:
+        return False, "沒有任何可用節點，拒絕發佈空的訂閱"
+    files = render_subscription_files(nodes)
+    # 標記檔：清理舊 token 時只刪有這個標記的目錄，不會誤刪發佈目錄裡的其他東西
+    files[PUBLISH_MARKER] = "selfhosted-vpn subscription\n"
     # 以 tar 串流一次送出，避免逐檔 scp；遠端先寫入暫存目錄再原子替換
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w") as tar:
@@ -708,7 +720,8 @@ def publish_subscription(env: dict[str, str]) -> tuple[bool, str]:
     remote = (
         f"set -e; d={q_dir}; t={q_tok}; tmp=$(mktemp -d \"$d/.pub.XXXXXX\"); "
         f"tar -xf - -C \"$tmp\"; chmod 755 \"$tmp\"; rm -rf \"$d/$t\"; mv \"$tmp\" \"$d/$t\"; "
-        f"find \"$d\" -mindepth 1 -maxdepth 1 -type d ! -name \"$t\" -exec rm -rf {{}} +"
+        f"for o in \"$d\"/*/; do o=${{o%/}}; [ \"$o\" = \"$d/$t\" ] && continue; "
+        f"[ -f \"$o/{PUBLISH_MARKER}\" ] && [ ! -L \"$o\" ] && rm -rf -- \"$o\"; done; true"
     )
     try:
         res = subprocess.run([*ssh_base(entry), remote], input=buf.getvalue(), capture_output=True, timeout=30)
