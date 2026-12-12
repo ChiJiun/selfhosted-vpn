@@ -107,7 +107,26 @@ ssh -N -L 8090:127.0.0.1:8090 <使用者>@<伺服器IP>
 * **Android：** [v2rayNG](https://github.com/2dust/v2rayNG) 或 [Hiddify](https://github.com/hiddify/hiddify-app)
 * **iOS：** Shadowrocket 或 [Hiddify](https://github.com/hiddify/hiddify-app)
 
-### 3. 一鍵輪換所有密鑰
+### 3. 筆電控制端模式（多台節點、訂閱自動容錯）
+
+控制面板與金鑰可以只放在自己的電腦（Linux 或 Windows 的 WSL），VPN 節點只跑 xray／sing-box：
+
+1. **控制端**：`git clone` 本專案後執行 `BINARIES_ONLY=1 ./install.sh`（只下載核心，不產生新金鑰），放入既有的 `config.json`、`singbox.json`、`certs/`、`.env.local`，並在 `.env.local` 加上：
+   ```ini
+   PANEL_MODE=controller
+   SUB_PUBLISH_NODE=tokyo-main          # nodes.json 中負責對外提供訂閱的節點 id
+   SUB_PUBLISH_DIR=/var/www/vpn-sub     # 該節點上由 Caddy／Nginx 提供的靜態目錄
+   SUB_PUBLIC_BASE=https://sub.example.com
+   ```
+2. **節點**：`BINARIES_ONLY=1 ./install.sh` 後由控制端 `./sync-nodes.sh` 推送設定，再執行 `NODE_ONLY=1 ./enable-root-setup.sh`（不在節點上跑控制面板）。`nodes.json` 每台節點都設 `"local": false`。
+3. **啟動控制面板**：`PANEL_MODE` 等設定寫在 `.env.local` 後執行 `python3 panel/server.py`，瀏覽器開 `http://127.0.0.1:8090`。狀態頁透過 SSH 顯示每台節點；重啟服務會對所有節點執行；換鑰後自動同步到所有節點並重新發佈訂閱。
+4. **訂閱網址**：`SUB_PUBLIC_BASE/<SUB_TOKEN>/clash.yaml`、`singbox.json`、`base64.txt`。控制端關機時訂閱仍可更新。換鑰並勾選「重設訂閱 token」時，舊 token 目錄會被刪除。
+
+Clash 訂閱內建 `Auto-Failover`（`fallback`）群組：依 `nodes.json` 的節點順序，同一台節點內 Reality 優先，再 Hysteria 2、AnyTLS；目前節點失效時自動切到下一個。sing-box 訂閱使用 `urltest` 自動避開失效節點。
+
+`sync-nodes.sh` 推送前會把設定檔中的憑證路徑改寫成各節點的 `remote_dir`。
+
+### 4. 一鍵輪換所有密鑰
 執行以下指令（或直接在網頁後台點擊「一鍵輪換所有節點密鑰」），即可立即作廢舊連結並產生全新金鑰：
 
 ```bash

@@ -1,0 +1,144 @@
+"""控制面板節點與訂閱產生的單元測試（僅用標準函式庫）。
+
+執行：python3 -m unittest discover -s tests
+"""
+
+import base64
+import hashlib
+import json
+import shutil
+import ssl
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+REPO = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO / "panel"))
+import server  # noqa: E402
+
+
+def write_fixture(base: Path) -> None:
+    xcfg = json.loads((REPO / "config.example.json").read_text(encoding="utf-8"))
+    xcfg["inbounds"][0]["port"] = 8443
+    xcfg["inbounds"][0]["settings"]["clients"][0]["id"] = "11111111-1111-1111-1111-111111111111"
+    xcfg["inbounds"][0]["streamSettings"]["realitySettings"]["shortIds"] = ["aaaa"]
+    xcfg["inbounds"][1]["port"] = 8443
+    xcfg["inbounds"][1]["settings"]["clients"][0]["auth"] = "xray-hy2-pass"
+    (base / "config.json").write_text(json.dumps(xcfg), encoding="utf-8")
+
+    scfg = json.loads((REPO / "singbox.example.json").read_text(encoding="utf-8"))
+    scfg["inbounds"][0]["listen_port"] = 9443
+    scfg["inbounds"][0]["users"][0]["uuid"] = "22222222-2222-2222-2222-222222222222"
+    scfg["inbounds"][1]["listen_port"] = 9443
+    scfg["inbounds"][1]["users"][0]["password"] = "sb-hy2-pass"
+    scfg["inbounds"][2]["listen_port"] = 9444
+    scfg["inbounds"][2]["users"][0]["password"] = "sb-anytls-pass"
+    (base / "singbox.json").write_text(json.dumps(scfg), encoding="utf-8")
+
+    nodes = [
+        {"id": "tokyo", "name": "Tokyo", "host": "198.51.100.1", "enabled": True},
+        {"id": "phoenix", "name": "Phoenix", "host": "198.51.100.2", "enabled": True},
+        {"id": "off", "name": "Off", "host": "198.51.100.3", "enabled": False},
+        {"id": "placeholder", "name": "Placeholder", "host": "203.0.113.10", "enabled": True},
+    ]
+    (base / "nodes.json").write_text(json.dumps(nodes), encoding="utf-8")
+
+
+class PanelNodesTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.base = Path(tempfile.mkdtemp(prefix="panel-test-"))
+        write_fixture(self.base)
+        patches = {
+            "BASE_DIR": self.base,
+            "XRAY_CONFIG": self.base / "config.json",
+            "SB_CONFIG": self.base / "singbox.json",
+            "XRAY_BIN": self.base / "bin" / "xray",
+        }
+        for name, value in patches.items():
+            p = mock.patch.object(server, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+        self.addCleanup(shutil.rmtree, self.base, True)
+
+    def env(self, **extra: str) -> dict:
+        return {"NODE_PREFIX": "SH", "HY2_SNI": "www.bing.com", "PUBLIC_IP": "192.0.2.9", **extra}
+
+    def test_standalone_mode_returns_local_and_remote_nodes(self) -> None:
+        nodes = server.parse_nodes(self.env())
+        self.assertIsInstance(nodes, list)
+        servers = [n["meta"]["server"] for n in nodes]
+        # 本機 5 條 + 兩台遠端各 5 條；停用與佔位 host 不列入
+        self.assertEqual(len(nodes), 15)
+        self.assertEqual(servers.count("192.0.2.9"), 5)
+        self.assertEqual(servers.count("198.51.100.1"), 5)
+        self.assertEqual(servers.count("198.51.100.2"), 5)
+        self.assertNotIn("198.51.100.3", servers)
+
+    def test_controller_mode_lists_only_nodes_json_hosts(self) -> None:
+        nodes = server.parse_nodes(self.env(PANEL_MODE="controller"))
+        self.assertEqual(len(nodes), 10)
+        self.assertNotIn("192.0.2.9", {n["meta"]["server"] for n in nodes})
+        for n in nodes:
+            self.assertIn(f"@{n['meta']['server']}:", n["uri"])
+            self.assertTrue(n["name"].startswith(("Tokyo-", "Phoenix-")))
+
+    def test_clash_failover_prefers_first_host_and_reality(self) -> None:
+        nodes = server.parse_nodes(self.env(PANEL_MODE="controller"))
+        ordered = [n["name"] for n in server.failover_order(nodes)]
+        self.assertEqual(ordered[0], "Tokyo-SH-Xray-Reality")
+        self.assertEqual(ordered[1], "Tokyo-SH-SB-Reality")
+        self.assertTrue(all(name.startswith("Tokyo-") for name in ordered[:5]))
+        self.assertTrue(all(name.startswith("Phoenix-") for name in ordered[5:]))
+        yaml = server.render_clash_yaml(nodes)
+        self.assertIn("type: fallback", yaml)
+        self.assertIn("      - Auto-Failover\n      - Auto-Fastest", yaml)
+
+    def test_subscription_files_render_for_all_nodes(self) -> None:
+        nodes = server.parse_nodes(self.env(PANEL_MODE="controller"))
+        files = server.render_subscription_files(nodes)
+        self.assertEqual(set(files), {"clash.yaml", "singbox.json", "base64.txt"})
+        uris = base64.b64decode(files["base64.txt"]).decode().splitlines()
+        self.assertEqual(len(uris), 10)
+        sb = json.loads(files["singbox.json"])
+        tags = {o["tag"] for o in sb["outbounds"]}
+        self.assertIn("Phoenix-SH-SB-AnyTLS", tags)
+
+    @unittest.skipUnless(shutil.which("openssl"), "需要 openssl 產生測試憑證")
+    def test_hysteria_links_pin_certificate_and_keep_insecure(self) -> None:
+        (self.base / "certs").mkdir()
+        subprocess.run(
+            ["openssl", "req", "-x509", "-nodes", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
+             "-keyout", str(self.base / "certs" / "hy2.key"), "-out", str(self.base / "certs" / "hy2.crt"),
+             "-subj", "/CN=www.bing.com", "-days", "1"],
+            check=True, capture_output=True,
+        )
+        pem = (self.base / "certs" / "hy2.crt").read_text(encoding="ascii")
+        expected = hashlib.sha256(ssl.PEM_cert_to_DER_cert(pem)).hexdigest()
+        nodes = server.parse_nodes(self.env(PANEL_MODE="controller"))
+        hy2 = [n for n in nodes if n["uri"].startswith("hysteria2://")]
+        self.assertTrue(hy2)
+        for n in hy2:
+            self.assertIn(f"insecure=1&pinSHA256={expected}", n["uri"])
+        self.assertIn(f"fingerprint: {expected}", server.render_clash_yaml(nodes))
+
+    def test_publish_refuses_unsafe_settings(self) -> None:
+        ok, msg = server.publish_subscription(self.env(
+            PANEL_MODE="controller", SUB_PUBLISH_NODE="tokyo", SUB_PUBLISH_DIR="/", SUB_TOKEN="x" * 32,
+        ))
+        self.assertFalse(ok)
+        ok, msg = server.publish_subscription(self.env(
+            PANEL_MODE="controller", SUB_PUBLISH_NODE="tokyo", SUB_PUBLISH_DIR="/var/www/vpn-sub", SUB_TOKEN="../x",
+        ))
+        self.assertFalse(ok)
+        ok, msg = server.publish_subscription(self.env(
+            PANEL_MODE="controller", SUB_PUBLISH_NODE="nope", SUB_PUBLISH_DIR="/var/www/vpn-sub", SUB_TOKEN="x" * 32,
+        ))
+        self.assertFalse(ok)
+        self.assertIn("找不到", msg)
+
+
+if __name__ == "__main__":
+    unittest.main()

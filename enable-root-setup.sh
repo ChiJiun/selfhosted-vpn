@@ -134,9 +134,16 @@ Restart=on-failure
 WantedBy=multi-user.target
 EOF
 
+SERVICES=(xray-gateway.service singbox-gateway.service vpn-panel.service)
+if [[ "${NODE_ONLY:-0}" == "1" ]]; then
+    # 由筆電控制端管理的純節點：不在節點上跑控制面板
+    SERVICES=(xray-gateway.service singbox-gateway.service)
+    sudo systemctl disable --now vpn-panel.service 2>/dev/null || true
+fi
+
 sudo systemctl daemon-reload
-sudo systemctl enable xray-gateway.service singbox-gateway.service vpn-panel.service
-sudo systemctl restart xray-gateway.service singbox-gateway.service vpn-panel.service
+sudo systemctl enable "${SERVICES[@]}"
+sudo systemctl restart "${SERVICES[@]}"
 
 echo "=== 服務啟動完成狀態檢查 ==="
-systemctl is-active xray-gateway.service singbox-gateway.service vpn-panel.service
+systemctl is-active "${SERVICES[@]}"
